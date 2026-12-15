@@ -5,6 +5,33 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Novo Jeito | Gestão de Barbearia</title>
 
+    <!-- Recuperação: depois de um deploy, um celular pode guardar por horas uma página HTML no lugar de um
+         CSS/JS antigo (o servidor devolve a home para arquivo que não existe mais) e o site abre sem estilo.
+         Se um CSS/JS falhar, baixa de novo ignorando o cache e recarrega uma única vez. -->
+    <script>
+      (function () {
+        var KEY = 'nj_asset_retry';
+        function failedUrl(t) {
+          if (!t || !t.tagName) return null;
+          if (t.tagName === 'SCRIPT' && t.src) return t.src;
+          if (t.tagName === 'LINK' && t.href && /stylesheet|modulepreload/.test(t.rel)) return t.href;
+          return null;
+        }
+        window.addEventListener('error', function (e) {
+          var url = failedUrl(e.target);
+          if (!url) return;
+          try {
+            if (sessionStorage.getItem(KEY)) return;
+            sessionStorage.setItem(KEY, '1');
+          } catch (x) { return; }
+          fetch(url, { cache: 'reload' }).catch(function () {}).then(function () { location.reload(); });
+        }, true);
+        window.addEventListener('load', function () {
+          setTimeout(function () { try { sessionStorage.removeItem(KEY); } catch (x) {} }, 4000);
+        });
+      })();
+    </script>
+
     <meta name="description" content="Sistema Premium de Gestão de Barbearia Novo Jeito">
     <!-- Cache bust: força o browser a buscar versão mais recente -->
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
