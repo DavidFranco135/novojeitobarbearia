@@ -1282,7 +1282,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                    {sortedServicesForHighlights.map(svc => (
                      <div key={svc.id} className={`snap-center flex-shrink-0 w-64 md:w-72 rounded-[2.5rem] overflow-hidden group shadow-2xl transition-all ${theme === 'light' ? 'bg-black border border-zinc-800 hover:border-[#C58A4A]/30' : 'bg-black border border-white/5 hover:border-[#C58A4A]/30'}`}>
                         <div className="w-full aspect-[4/3] overflow-hidden bg-black flex items-center justify-center">
-                          <img src={svc.image} className="w-full h-full object-contain group-hover:scale-105 transition-all duration-700" alt="" />
+                          <img src={imgSrc(svc.image, 640)} className="w-full h-full object-contain group-hover:scale-105 transition-all duration-700" alt="" />
                         </div>
                         <div className="p-6">
                            <h3 className={`text-xl font-black font-display italic leading-tight ${theme === 'light' ? 'text-zinc-900' : 'text-white'}`}>{svc.name}</h3>
@@ -1551,7 +1551,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                         {/* Foto completa sem corte */}
                         <div className="w-full bg-black flex items-center justify-center p-3">
                           {p.image
-                            ? <img src={p.image} alt={p.name} className="w-full h-auto object-contain max-h-[420px] group-hover:scale-105 transition-all duration-500"/>
+                            ? <img src={imgSrc(p.image, 640)} alt={p.name} className="w-full h-auto object-contain max-h-[420px] group-hover:scale-105 transition-all duration-500"/>
                             : <div className="w-full h-48 flex items-center justify-center"><span className="text-5xl">🛒</span></div>
                           }
                         </div>
@@ -1742,7 +1742,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                             {/* Foto grande */}
                             <div className="relative shrink-0">
                               <img
-                                src={prof.avatar}
+                                src={imgSrc(prof.avatar, 640)}
                                 className="w-28 h-auto rounded-2xl object-contain border-2 border-[#C58A4A] shadow-xl block"
                                 alt={prof.name}
                               />
@@ -1801,7 +1801,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                           onClick={() => { setSelectedProfessional(prof); setShowProfessionalModal(true); }}
                         >
                           <div className="relative mx-auto w-28">
-                            <img src={prof.avatar} className="w-full h-auto rounded-2xl object-contain border-2 border-[#C58A4A] shadow-lg block" alt="" />
+                            <img src={imgSrc(prof.avatar, 640)} className="w-full h-auto rounded-2xl object-contain border-2 border-[#C58A4A] shadow-lg block" alt="" />
                             <div className="absolute -right-8 top-1 text-red-500 text-xs font-black flex items-center gap-0.5 whitespace-nowrap">
                               <Heart size={12} fill="currentColor" /> <span>{prof.likes || 0}</span>
                             </div>
@@ -1940,7 +1940,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                            {/* Banner / imagem do parceiro */}
                            {partner.image ? (
                              <div className={`w-full aspect-[16/9] overflow-hidden flex items-center justify-center bg-black`}>
-                               <img src={partner.image} alt={partner.businessName} className="w-full h-full object-contain" />
+                               <img src={imgSrc(partner.image, 640)} alt={partner.businessName} className="w-full h-full object-contain" />
                              </div>
                            ) : (
                              <div className={`h-36 flex items-center justify-center text-5xl ${theme === 'light' ? 'bg-zinc-100' : 'bg-white/5'}`}>
@@ -1952,7 +1952,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                              {/* Logo + nome */}
                              <div className="flex items-center gap-3 mb-4">
                                {partner.logo ? (
-                                 <img src={partner.logo} className="w-10 h-10 rounded-xl object-contain border border-white/10" alt="" />
+                                 <img src={imgSrc(partner.logo, 240)} className="w-10 h-10 rounded-xl object-contain border border-white/10" alt="" />
                                ) : (
                                  <div className="w-10 h-10 rounded-xl bg-[#C58A4A]/20 flex items-center justify-center text-xl flex-shrink-0">
                                    {icon}
@@ -2134,7 +2134,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                 <div className={`rounded-[2.5rem] overflow-hidden shadow-2xl ${theme === 'light' ? 'border border-zinc-200' : 'border border-white/5'}`}>
                    <div className="overflow-hidden rounded-[2rem] shadow-2xl cursor-pointer hover:opacity-90 transition-all" onClick={() => config.locationUrl && window.open(config.locationUrl, '_blank')}>
                       {config.locationImage ? (
-                        <img src={config.locationImage} className="w-full rounded-[2rem] object-contain shadow-2xl" alt="Nossa localização" />
+                        <img src={imgSrc(config.locationImage, 1280)} className="w-full rounded-[2rem] object-contain shadow-2xl" alt="Nossa localização" />
                       ) : (
                         <MapPin className="text-[#C58A4A]" size={48}/>
                       )}
@@ -2167,7 +2167,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                    <div className="grid md:grid-cols-2 gap-8 items-center">
                       {config.aboutImage && (
                         <div className="h-64 md:h-80 rounded-2xl overflow-hidden">
-                           <img src={config.aboutImage} className="w-full rounded-[2rem] object-contain shadow-xl" alt="Sobre nós" />
+                           <img src={imgSrc(config.aboutImage, 1280)} className="w-full rounded-[2rem] object-contain shadow-xl" alt="Sobre nós" />
                         </div>
                       )}
                       <p className={`text-base leading-relaxed ${theme === 'light' ? 'text-zinc-700' : 'text-zinc-300'}`}>
@@ -2188,7 +2188,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                 {/* Foto completa */}
                 <div className="w-full bg-black flex items-center justify-center p-6 shrink-0">
                   {selectedProduct.image
-                    ? <img src={selectedProduct.image} alt={selectedProduct.name} className="w-full h-auto object-contain max-h-[300px]"/>
+                    ? <img src={imgSrc(selectedProduct.image, 640)} alt={selectedProduct.name} className="w-full h-auto object-contain max-h-[300px]"/>
                     : <div className="w-full h-48 flex items-center justify-center"><span className="text-6xl">🛒</span></div>
                   }
                 </div>
@@ -2518,7 +2518,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
            <div className="grid md:grid-cols-3 gap-6 mb-10">
               <div className={`md:col-span-1 rounded-[2rem] p-8 text-center space-y-6 ${theme === 'light' ? 'bg-white border border-zinc-200' : 'cartao-vidro border-white/5'}`}>
                  <div className="relative inline-block">
-                    <img src={loggedClient.avatar || 'https://via.placeholder.com/120'} className="w-28 h-28 rounded-3xl object-cover border-4 border-[#C58A4A]" alt="" />
+                    <img src={imgSrc(loggedClient.avatar || 'https://via.placeholder.com/120', 640)} className="w-28 h-28 rounded-3xl object-cover border-4 border-[#C58A4A]" alt="" />
                     <label className="absolute -bottom-2 -right-2 bg-[#C58A4A] text-black p-2 rounded-xl cursor-pointer hover:scale-110 transition-all shadow-lg">
                        <Upload size={14}/>
                        <input type="file" accept="image/*" onChange={handleUpdateProfilePhoto} className="hidden"/>
@@ -2597,7 +2597,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                       <div key={prof.id} className={`rounded-2xl p-4 text-center space-y-3 transition-all ${theme === 'light' ? 'bg-zinc-50 border border-zinc-200' : 'bg-white/5 border border-white/10'}`}>
                          <div className="relative mx-auto w-24 h-28 flex items-center justify-center">
                             <img 
-                              src={prof.avatar} 
+                              src={imgSrc(prof.avatar, 640)} 
                               className="w-full h-full rounded-xl object-cover object-top border-2 border-[#B8860B] cursor-pointer" 
                               alt="" 
                               onClick={() => { setSelectedProfessional(prof); setShowProfessionalModal(true); }}
@@ -2998,7 +2998,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                             className={`w-full flex items-center justify-between gap-4 p-4 rounded-2xl border transition-all text-left hover:border-[#C58A4A]/50 ${theme === 'light' ? 'bg-zinc-50 border-zinc-200 hover:bg-white' : 'bg-white/5 border-white/5 hover:bg-white/10'}`}
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              {svc.image && <img src={svc.image} className="w-10 h-10 rounded-xl object-cover shrink-0" alt=""/>}
+                              {svc.image && <img src={imgSrc(svc.image, 240)} className="w-10 h-10 rounded-xl object-cover shrink-0" alt=""/>}
                               <div className="min-w-0">
                                 <p className={`font-black text-sm truncate ${theme === 'light' ? 'text-zinc-900' : 'text-white'}`}>{svc.name}</p>
                                 <p className={`text-[10px] font-bold ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-500'}`}>{svc.durationMinutes} min</p>
@@ -3040,7 +3040,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
 
                       <div className="relative mt-1">
                         <img
-                          src={p.avatar}
+                          src={imgSrc(p.avatar, 240)}
                           className={`w-20 h-20 rounded-2xl object-cover transition-all ${
                             p.isMaster
                               ? 'border-2 border-[#C58A4A] group-hover:border-[#E8B97A]'
@@ -3404,7 +3404,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
               {/* ── Foto inteira no topo ── */}
               <div className="relative flex-shrink-0">
                 <img
-                  src={selectedProfessional.avatar}
+                  src={imgSrc(selectedProfessional.avatar, 1280)}
                   className="w-full h-auto object-contain block rounded-t-[3rem] sm:rounded-t-[3rem]"
                   style={{ maxHeight: '55vh' }}
                   alt={selectedProfessional.name}
