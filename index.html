@@ -310,8 +310,10 @@
         // React chama window.appReady() quando o conteúdo estiver pronto
         window.appReady = function () {
           appReady = true;
-          // Se a intro já acabou, fecha agora; senão espera a intro
-          if (introEnded) dismiss();
+          // Pronto: abre junto com a explosão da animação (~2.75s), sem esperar o fim da intro
+          if (introEnded) { dismiss(); return; }
+          var wait = 2750 - performance.now();
+          if (wait <= 0) dismiss(); else setTimeout(dismiss, wait);
         };
 
         // Logo local carrega rápido
