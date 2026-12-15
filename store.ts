@@ -211,6 +211,20 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
     else localStorage.removeItem('brb_user');
   }, [user]);
 
+  // As fotos já conhecidas começam a baixar durante a animação de entrada: quando o splash fecha, elas já estão no aparelho
+  useEffect(() => {
+    try {
+      const px = (u: any, w: number) => (typeof u === 'string' && u.includes('i.ibb.co')) ? `/img?u=${encodeURIComponent(u)}&w=${w}` : '';
+      const urls: string[] = [];
+      (Array.isArray((config as any)?.gallery) ? (config as any).gallery : []).slice(0, 6).forEach((u: any) => urls.push(px(u, 1280)));
+      professionals.forEach(p => urls.push(px(p.avatar, 640)));
+      services.slice(0, 8).forEach((sv: any) => urls.push(px(sv.image, 640)));
+      products.slice(0, 8).forEach((pr: any) => urls.push(px(pr.image, 640)));
+      urls.filter(Boolean).slice(0, 20).forEach(u => { const im = new Image(); im.decoding = 'async'; im.src = u; });
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Com a config já guardada no aparelho, a página nasce completa: libera o splash sem esperar a rede
   useEffect(() => {
     if (HAS_CACHED_CONFIG && typeof (window as any).appReady === 'function') (window as any).appReady();
