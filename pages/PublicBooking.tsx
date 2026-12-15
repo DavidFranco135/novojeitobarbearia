@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 
 // Proxy Cloudflare para imagens ImgBB — redimensiona, converte para WebP e cacheia na borda
 function imgSrc(url: string, width?: number): string {
@@ -150,8 +151,9 @@ const GaleriaPublica: React.FC<GaleriaPublicaProps> = ({ albums, theme, isAdmin,
       </section>
 
       {/* Modal pasta aberta */}
-      {openAlbum && (
-        <div className="fixed inset-0 z-[400] flex flex-col bg-black/98 backdrop-blur-xl animate-in fade-in" onClick={() => { setOpenAlbum(null); setLightboxIdx(null); }}>
+      {/* Portal no body: o <main> do site tem z-30 e prendia o visualizador atrás dos botões flutuantes */}
+      {openAlbum && createPortal(
+        <div className="fixed inset-0 z-[400] flex flex-col bg-black/[0.98] backdrop-blur-xl animate-in fade-in" onClick={() => { setOpenAlbum(null); setLightboxIdx(null); }}>
           <div className="flex items-center gap-4 p-5 border-b border-white/10" onClick={e => e.stopPropagation()}>
             <button onClick={() => { setOpenAlbum(null); setLightboxIdx(null); }} className="p-2 bg-white/10 text-white rounded-xl hover:bg-white/20 transition-all flex-shrink-0">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6"/></svg>
@@ -224,13 +226,14 @@ const GaleriaPublica: React.FC<GaleriaPublicaProps> = ({ albums, theme, isAdmin,
               ))}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Lightbox com swipe */}
-      {lightboxIdx !== null && openAlbum && (
+      {lightboxIdx !== null && openAlbum && createPortal(
         <div
-          className="fixed inset-0 z-[500] flex items-center justify-center bg-black/99 select-none"
+          className="fixed inset-0 z-[500] flex items-center justify-center bg-black/[0.99] select-none"
           onClick={() => setLightboxIdx(null)}
           onTouchStart={e => onDS(e.touches[0].clientX)}
           onTouchEnd={e => onDE(e.changedTouches[0].clientX)}
@@ -255,7 +258,8 @@ const GaleriaPublica: React.FC<GaleriaPublicaProps> = ({ albums, theme, isAdmin,
               <button onClick={() => setLightboxIdx(null)} className="flex-1 py-3 rounded-2xl bg-white/5 border border-white/10 text-zinc-400 font-black text-[10px] uppercase tracking-widest hover:text-white transition-all">Fechar</button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
@@ -1599,7 +1603,6 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                      <div key={i} className={`snap-center flex-shrink-0 rounded-[2.5rem] overflow-hidden shadow-2xl transition-all hover:scale-[1.02] ${theme === 'light' ? 'border-4 border-zinc-200 bg-black' : 'border-4 border-white/5 bg-black'}`}>
                         <img
                           src={imgSrc(img, 1280)}
-                          loading="lazy"
                           onError={(e) => { const el = e.currentTarget as HTMLImageElement; if (el.src !== img && !el.dataset.fallback) { el.dataset.fallback = '1'; el.src = img; } }}
                           className="max-h-[480px] w-auto max-w-[85vw] md:max-w-[500px] object-contain block" alt="" />
                      </div>
