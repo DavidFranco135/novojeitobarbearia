@@ -5,6 +5,8 @@ function imgSrc(url: string, width?: number): string {
   if (!url || !url.includes('i.ibb.co')) return url;
   return `/img?u=${encodeURIComponent(url)}${width ? `&w=${width}` : ''}`;
 }
+// Compara categorias ignorando espaço sobrando e maiúscula/minúscula ("Combo" = "combo " )
+const normCat = (c: any): string => String(c ?? '').trim().toLowerCase();
 import { 
   Scissors, Calendar, Check, MapPin, ChevronLeft, ChevronRight, ArrowRight, Clock, User, Phone, 
   History, Sparkles, Instagram, Star, Heart, LogOut, MessageSquare, Quote, Mail, Upload, Save, Lock, Send, X, Crown, CheckCircle2, Gift, Trophy, Medal, Share2, Users, Copy, QrCode
@@ -626,8 +628,15 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
     };
   }, [selecao.date, selecao.professionalId, professionals, config.openingTime, config.closingTime]);
 
-  const categories = useMemo(() => ['Todos', ...Array.from(new Set(services.map(s => s.category)))], [services]);
-  const filteredServices = useMemo(() => selectedCategory === 'Todos' ? services : services.filter(s => s.category === selectedCategory), [services, selectedCategory]);
+  const categories = useMemo(() => {
+    const seen = new Map<string, string>();
+    services.forEach(s => {
+      const k = normCat(s.category);
+      if (!seen.has(k)) seen.set(k, String(s.category ?? '').trim());
+    });
+    return ['Todos', ...Array.from(seen.values())];
+  }, [services]);
+  const filteredServices = useMemo(() => selectedCategory === 'Todos' ? services : services.filter(s => normCat(s.category) === normCat(selectedCategory)), [services, selectedCategory]);
 
   // ✅ CORREÇÃO: Função para criar cliente rápido na aba de agendamento
   const handleQuickClientCreate = async () => {
@@ -1140,8 +1149,26 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
         return { ...cl, totalCuts, totalReferrals, credits: card?.credits || 0, card };
       })
       .sort((a: any, b: any) => (b.totalCuts + b.totalReferrals * 2) - (a.totalCuts + a.totalReferrals * 2))
+      // Mesmo telefone cadastrado mais de uma vez: mantém só a primeira linha (a de maior pontuação)
+      .filter((cl: any, idx: number, arr: any[]) => {
+        const key = String(cl.phone).replace(/\D/g, '');
+        if (!key) return true;
+        return arr.findIndex((o: any) => String(o.phone).replace(/\D/g, '') === key) === idx;
+      })
       .slice(0, 20);
   }, [clients, appointments, referrals, loyaltyCards]);
+
+  // ── Produtos públicos (ativos e sem repetição de nome/preço) ──
+  const publicProducts = useMemo(() => {
+    const seen = new Set<string>();
+    return (products || []).filter((p: any) => {
+      if (p.active === false) return false;
+      const key = `${String(p.name || '').trim().toLowerCase()}|${Number(p.price) || 0}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [products]);
 
   // ── Link de indicação do cliente logado ──────────────────
   const referralLink = useMemo(() => {
@@ -1434,7 +1461,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                 </div>
                 <div className="space-y-4">
                    {categories.filter(cat => cat !== 'Todos').map(cat => {
-                     const categoryServices = services.filter(s => s.category === cat);
+                     const categoryServices = services.filter(s => normCat(s.category) === normCat(cat));
                      const isExpanded = expandedCategories.includes(cat);
                      
                      return (
@@ -1481,7 +1508,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
              </section>
 
              {/* 2.5 Produtos */}
-             {products && products.filter((p: any) => p.active !== false).length > 0 && (
+             {publicProducts.length > 0 && (
              <section className="mb-6">
                 <AccordionHeader sectionKey="produtos" label="Produtos" icon={<span style={{fontSize:16}}>🛒</span>} />
                 {openSections.has('produtos') && (
@@ -1511,7 +1538,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                     onMouseUp={handleMouseUp}
                     onMouseMove={(e) => handleMouseMove(e, produtosRef)}
                   >
-                    {products.filter((p: any) => p.active !== false).map((p: any) => (
+                    {publicProducts.map((p: any) => (
                       <div
                         key={p.id}
                         onClick={() => setSelectedProduct(p)}
@@ -1570,7 +1597,11 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                   >
                    {(Array.isArray(config.gallery) ? config.gallery : []).map((img, i) => (
                      <div key={i} className={`snap-center flex-shrink-0 rounded-[2.5rem] overflow-hidden shadow-2xl transition-all hover:scale-[1.02] ${theme === 'light' ? 'border-4 border-zinc-200 bg-black' : 'border-4 border-white/5 bg-black'}`}>
-                        <img src={img} className="max-h-[480px] w-auto max-w-[85vw] md:max-w-[500px] object-contain block" alt="" />
+                        <img
+                          src={imgSrc(img, 1280)}
+                          loading="lazy"
+                          onError={(e) => { const el = e.currentTarget as HTMLImageElement; if (el.src !== img && !el.dataset.fallback) { el.dataset.fallback = '1'; el.src = img; } }}
+                          className="max-h-[480px] w-auto max-w-[85vw] md:max-w-[500px] object-contain block" alt="" />
                      </div>
                    ))}
                    {(!config.gallery || config.gallery.length === 0) && <p className={`italic py-10 ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-600'}`}>Em breve, novas fotos do nosso ambiente.</p>}
@@ -1836,7 +1867,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                      </div>
                      {/* Cartão de selos visual */}
                      {(() => {
-                       const myCard = loyaltyCards?.find((lc: any) =>
+                       const myCard = !loggedClient ? undefined : loyaltyCards?.find((lc: any) =>
                lc.clientId === loggedClient.id ||
                (loggedClient.phone && lc.clientPhone === loggedClient.phone) ||
                (loggedClient.name && lc.clientName === loggedClient.name && !lc.clientId)
