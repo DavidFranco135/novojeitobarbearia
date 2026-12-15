@@ -26,8 +26,7 @@ export default defineConfig(({ mode }) => {
             manualChunks: {
               // Firebase separado — carrega em paralelo com o app
               'firebase': ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/storage'],
-              // Gráficos só carregam quando a tela de financeiro abrir
-              'recharts': ['recharts', 'react-is'],
+              // recharts fica de fora de propósito: vai junto das telas Dashboard/Financeiro (carregadas sob demanda)
               // Ícones
               'icons': ['lucide-react'],
               // React core

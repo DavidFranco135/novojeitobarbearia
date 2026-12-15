@@ -1,26 +1,29 @@
-import React, { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import Layout from './components/Layout';
-import Dashboard from './pages/Dashboard';
-import Appointments from './pages/Appointments';
-import Clients from './pages/Clients';
-import Professionals from './pages/Professionals';
-import Services from './pages/Services';
-import Financial from './pages/Financial';
-import Settings from './pages/Settings';
-import Suggestions from './pages/Suggestions';
 import PublicBooking from './pages/PublicBooking';
-import Loyalty from './pages/Loyalty';
-import Subscriptions from './pages/Subscriptions';
-import Partners from './pages/Partners';
-import Schedule from './pages/Schedule';
-import BenefitValidator from './pages/BenefitValidator';  // ── NOVO ──
-import Automacoes from './pages/Automacoes';
-import Staff from './pages/Staff';
-import Products from './pages/Products';
-import Inbox from './pages/Inbox';
-import FilaEspera from './pages/FilaEspera';
 import { useBarberStore } from './store';
 import { LogIn, Sparkles, Sun, Moon, LogOut, UserPlus } from 'lucide-react';
+
+// Telas do admin/equipe carregam só quando abertas — quem só agenda não baixa gráficos nem telas de gestão
+const Dashboard = React.lazy(() => import('./pages/Dashboard'));
+const Appointments = React.lazy(() => import('./pages/Appointments'));
+const Clients = React.lazy(() => import('./pages/Clients'));
+const Professionals = React.lazy(() => import('./pages/Professionals'));
+const Services = React.lazy(() => import('./pages/Services'));
+const Financial = React.lazy(() => import('./pages/Financial'));
+const Settings = React.lazy(() => import('./pages/Settings'));
+const Suggestions = React.lazy(() => import('./pages/Suggestions'));
+const Loyalty = React.lazy(() => import('./pages/Loyalty'));
+const Subscriptions = React.lazy(() => import('./pages/Subscriptions'));
+const Partners = React.lazy(() => import('./pages/Partners'));
+const Schedule = React.lazy(() => import('./pages/Schedule'));
+const BenefitValidator = React.lazy(() => import('./pages/BenefitValidator'));
+const Automacoes = React.lazy(() => import('./pages/Automacoes'));
+const Staff = React.lazy(() => import('./pages/Staff'));
+const Products = React.lazy(() => import('./pages/Products'));
+const Inbox = React.lazy(() => import('./pages/Inbox'));
+const FilaEspera = React.lazy(() => import('./pages/FilaEspera'));
+const GaleriaCortes = React.lazy(() => import('./pages/GaleriaCortes'));
 
 const App: React.FC = () => {
   const { user, config, theme, login, toggleTheme, addClient, clients, logout, changePassword } = useBarberStore() as any;
@@ -58,11 +61,12 @@ const App: React.FC = () => {
   }, []);
 
   if (isFilaView) {
-    return <FilaEspera />;
+    return <Suspense fallback={null}><FilaEspera /></Suspense>;
   }
 
   if (benefitToken) {
     return (
+      <Suspense fallback={null}>
       <BenefitValidator
         token={benefitToken}
         onBack={() => {
@@ -71,6 +75,7 @@ const App: React.FC = () => {
           window.location.reload();
         }}
       />
+      </Suspense>
     );
   }
 
@@ -245,7 +250,7 @@ const App: React.FC = () => {
     return (
       <div className={`h-screen overflow-hidden theme-transition ${theme === 'light' ? 'bg-[#F8F9FA]' : 'bg-[#050505]'}`}>
         <Layout activeTab={safeTab} setActiveTab={(t) => { if (allowedPages.includes(t)) setActiveTab(t); }} allowedPages={allowedPages}>
-          {staffRender()}
+          <Suspense fallback={null}>{staffRender()}</Suspense>
         </Layout>
       </div>
     );
@@ -277,7 +282,7 @@ const App: React.FC = () => {
   return (
     <div className={`h-screen overflow-hidden theme-transition ${theme === 'light' ? 'bg-[#F8F9FA]' : 'bg-[#050505]'}`}>
       <Layout activeTab={activeTab} setActiveTab={setActiveTab}>
-        {renderContent()}
+        <Suspense fallback={null}>{renderContent()}</Suspense>
       </Layout>
       <button onClick={handleGoToClientView} className="fixed bottom-4 right-4 z-[100] gradiente-ouro text-black px-2 py-1 sm:px-4 sm:py-2 rounded-2xl sm:rounded-[2rem] font-black text-[9px] sm:text-xs uppercase tracking-widest shadow-2xl hover:scale-110 active:scale-95 transition-all">
         <span className="sm:hidden">👁 CLIENTE</span>

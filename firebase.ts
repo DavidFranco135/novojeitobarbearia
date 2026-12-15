@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getFirestore } from "firebase/firestore";
+import { initializeFirestore } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 
 const firebaseConfig = {
@@ -15,5 +15,7 @@ const firebaseConfig = {
 export const app = initializeApp(firebaseConfig);
 
 // Inicializar e exportar serviços
-export const db = getFirestore(app);
+// Auto-detecção de long-polling: em redes móveis que seguram a conexão em tempo real, o Firestore
+// troca de método em segundos em vez de ficar esperando (era o que deixava o app lento a abrir no celular).
+export const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
 export const auth = getAuth(app);

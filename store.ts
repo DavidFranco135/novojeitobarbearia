@@ -129,6 +129,27 @@ const COLLECTIONS = {
   WAIT_QUEUE: 'waitQueue',
 };
 
+// ── Cache local da página pública ─────────────────────────────
+// Guarda no aparelho o que a página pública mostra (config, serviços, profissionais, produtos,
+// parceiros). Nas próximas aberturas o app já nasce completo e o splash fecha ao fim da animação,
+// sem esperar o Firestore; os listeners atualizam logo em seguida. Não guarda clientes, equipe nem agenda.
+const NJ_CACHE = 'nj_cache_v1_';
+function readCache<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(NJ_CACHE + key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch { return fallback; }
+}
+function writeCache(key: string, value: unknown): void {
+  try {
+    const raw = JSON.stringify(value);
+    if (raw.length < 1500000) localStorage.setItem(NJ_CACHE + key, raw);
+  } catch { /* sem espaço ou bloqueado: segue sem cache */ }
+}
+const HAS_CACHED_CONFIG: boolean = (() => {
+  try { return !!localStorage.getItem(NJ_CACHE + 'config'); } catch { return false; }
+})();
+
 // ── Gerador de token único para QR Code de benefício ─────────
 const generateBenefitToken = (): string => {
   const timestamp = Date.now().toString(36).toUpperCase();
@@ -161,26 +182,26 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
   });
 
   const [clients, setClients] = useState<Client[]>([]);
-  const [professionals, setProfessionals] = useState<Professional[]>([]);
-  const [services, setServices] = useState<Service[]>([]);
+  const [professionals, setProfessionals] = useState<Professional[]>(() => readCache<Professional[]>('professionals', []));
+  const [services, setServices] = useState<Service[]>(() => readCache<Service[]>('services', []));
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [financialEntries, setFinancialEntries] = useState<FinancialEntry[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [config, setConfig] = useState<ShopConfig>({
+  const [config, setConfig] = useState<ShopConfig>(() => readCache<ShopConfig>('config', {
     name: "", description: "", aboutTitle: "", aboutText: "", address: "",
     city: "", state: "", whatsapp: "", instagram: "", logo: "", coverImage: "",
     loginBackground: "", locationUrl: "", openingTime: "08:00", closingTime: "20:00",
     email: "", cnpj: "", gallery: [], reviews: []
-  });
+  }));
   const [loyaltyCards, setLoyaltyCards] = useState<LoyaltyCard[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [waitQueue, setWaitQueue] = useState<any[]>([]);
   const [referrals, setReferrals] = useState<any[]>([]);
-  const [partners, setPartners] = useState<Partner[]>([]);
+  const [partners, setPartners] = useState<Partner[]>(() => readCache<Partner[]>('partners', []));
   const [blockedSlots, setBlockedSlots] = useState<BlockedSlot[]>([]);
   const [staff, setStaff] = useState<any[]>([]);
-  const [products, setProducts] = useState<any[]>([]);
+  const [products, setProducts] = useState<any[]>(() => readCache<any[]>('products', []));
   const [inactivityCampaigns, setInactivityCampaigns] = useState<InactivityCampaign[]>([]);
   const [clientBenefits, setClientBenefits] = useState<ClientBenefit[]>([]);  // ── NOVO ──
 
@@ -190,11 +211,16 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
     else localStorage.removeItem('brb_user');
   }, [user]);
 
+  // Com a config já guardada no aparelho, a página nasce completa: libera o splash sem esperar a rede
+  useEffect(() => {
+    if (HAS_CACHED_CONFIG && typeof (window as any).appReady === 'function') (window as any).appReady();
+  }, []);
+
   useEffect(() => {
     const unsubscribers = [
       onSnapshot(collection(db, COLLECTIONS.CLIENTS), snap => setClients(snap.docs.map(d => ({ id: d.id, ...d.data() } as Client)))),
-      onSnapshot(collection(db, COLLECTIONS.PROFESSIONALS), snap => setProfessionals(snap.docs.map(d => ({ id: d.id, ...d.data() } as Professional)))),
-      onSnapshot(collection(db, COLLECTIONS.SERVICES), snap => setServices(snap.docs.map(d => ({ id: d.id, ...d.data() } as Service)))),
+      onSnapshot(collection(db, COLLECTIONS.PROFESSIONALS), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as Professional)); setProfessionals(list); writeCache('professionals', list); }),
+      onSnapshot(collection(db, COLLECTIONS.SERVICES), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as Service)); setServices(list); writeCache('services', list); }),
       onSnapshot(collection(db, COLLECTIONS.APPOINTMENTS), snap => setAppointments(snap.docs.map(d => ({ id: d.id, ...d.data() } as Appointment)))),
       onSnapshot(collection(db, COLLECTIONS.FINANCIAL), snap => setFinancialEntries(snap.docs.map(d => ({ id: d.id, ...d.data() } as FinancialEntry)))),
       onSnapshot(collection(db, COLLECTIONS.NOTIFICATIONS), snap => setNotifications(snap.docs.map(d => ({ id: d.id, ...d.data() } as Notification)))),
@@ -202,11 +228,11 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
       onSnapshot(collection(db, COLLECTIONS.LOYALTY_CARDS), snap => setLoyaltyCards(snap.docs.map(d => ({ id: d.id, ...d.data() } as LoyaltyCard)))),
       onSnapshot(collection(db, COLLECTIONS.SUBSCRIPTIONS), snap => setSubscriptions(snap.docs.map(d => ({ id: d.id, ...d.data() } as Subscription)))),
       onSnapshot(collection(db, COLLECTIONS.REFERRALS), snap => setReferrals(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
-      onSnapshot(collection(db, COLLECTIONS.PARTNERS), snap => setPartners(snap.docs.map(d => ({ id: d.id, ...d.data() } as Partner)))),
+      onSnapshot(collection(db, COLLECTIONS.PARTNERS), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as Partner)); setPartners(list); writeCache('partners', list); }),
       onSnapshot(collection(db, COLLECTIONS.BLOCKED_SLOTS), snap => setBlockedSlots(snap.docs.map(d => ({ id: d.id, ...d.data() } as BlockedSlot)))),
       onSnapshot(collection(db, COLLECTIONS.INACTIVITY_CAMPAIGNS), snap => setInactivityCampaigns(snap.docs.map(d => ({ id: d.id, ...d.data() } as InactivityCampaign)))),
       onSnapshot(collection(db, 'staff'), snap => setStaff(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
-      onSnapshot(collection(db, COLLECTIONS.PRODUCTS), snap => setProducts(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
+      onSnapshot(collection(db, COLLECTIONS.PRODUCTS), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() })); setProducts(list); writeCache('products', list); }),
       // ── NOVO: Escuta em tempo real para benefícios ──
       onSnapshot(collection(db, COLLECTIONS.CLIENT_BENEFITS), snap => setClientBenefits(snap.docs.map(d => ({ id: d.id, ...d.data() } as ClientBenefit)))),
       onSnapshot(collection(db, COLLECTIONS.WAIT_QUEUE), snap => setWaitQueue(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
@@ -217,6 +243,7 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
           if (!configData.logo || configData.logo.includes('ibb.co')) configData.logo = '/logo.png';
           if (!(configData as any).coverImage || (configData as any).coverImage.includes('ibb.co')) (configData as any).coverImage = '/cover.jpg';
           setConfig(configData);
+          writeCache('config', configData);
           // Avisa o splash screen que o app está pronto para mostrar
           if (typeof (window as any).appReady === 'function') (window as any).appReady();
           const savedUser = localStorage.getItem('brb_user');
