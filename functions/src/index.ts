@@ -524,11 +524,14 @@ export const sendMaintenanceReminders = onSchedule(
         if ((Date.now() - sentDate.getTime()) < 30 * 86_400_000) continue;
       }
 
-      await send(cli.phone, T.manutencaoCorte, [
+      const ok = await send(cli.phone, T.manutencaoCorte, [
         { name: "cliente_nome", value: cli.name  || "Cliente" },
         { name: "dias",         value: String(dias)           },
         { name: "link",         value: APP_URL                },
       ]);
+
+      // Só marca como enviado se a Meta aceitou; se falhou, tenta de novo no próximo dia da janela
+      if (!ok) continue;
 
       await doc.ref.update({
         wppManutencaoSent:   true,
