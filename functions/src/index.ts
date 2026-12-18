@@ -682,6 +682,85 @@ export const asaasProxy = onRequest(
 );
 
 // ─────────────────────────────────────────────────────────────
+// HELPERS DE ASSINATURA — renovação do vencimento pelo Asaas
+// ─────────────────────────────────────────────────────────────
+
+/** Data de hoje (+n dias) no fuso de São Paulo, formato YYYY-MM-DD */
+function spDate(addDays = 0): string {
+  const d = new Date(Date.now() + addDays * 86_400_000);
+  return d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+}
+
+/** Só a parte da data (YYYY-MM-DD) de string, Timestamp do Firestore ou Date */
+function soData(v: any): string {
+  if (!v) return "";
+  if (typeof v === "string") return v.split("T")[0];
+  const d = typeof v.toDate === "function" ? v.toDate() : new Date(v);
+  return isNaN(d.getTime()) ? "" : d.toISOString().split("T")[0];
+}
+
+/** Ciclo de cobrança no Asaas, igual ao usado na criação da assinatura (store.ts) */
+function cicloAsaas(plan: any): string {
+  const p = plan?.period;
+  return p === "ANUAL" ? "YEARLY" : p === "SEMANAL" ? "WEEKLY" : "MONTHLY";
+}
+
+/** Soma um ciclo a uma data YYYY-MM-DD (mês: mantém o dia, limitado ao fim do mês) */
+function somarCiclo(dataYMD: string, ciclo: string): string {
+  const [y, m, d] = soData(dataYMD).split("-").map(Number);
+  const addMeses = (n: number) => {
+    const alvo   = new Date(Date.UTC(y, m - 1 + n, 1));
+    const ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+    alvo.setUTCDate(Math.min(d, ultimo));
+    return alvo;
+  };
+  let r: Date;
+  switch (ciclo) {
+    case "WEEKLY":       r = new Date(Date.UTC(y, m - 1, d + 7));  break;
+    case "BIWEEKLY":     r = new Date(Date.UTC(y, m - 1, d + 14)); break;
+    case "QUARTERLY":    r = addMeses(3);  break;
+    case "SEMIANNUALLY": r = addMeses(6);  break;
+    case "YEARLY":       r = addMeses(12); break;
+    default:             r = addMeses(1);
+  }
+  return r.toISOString().split("T")[0];
+}
+
+/**
+ * Campos para renovar uma assinatura até `novoFim`.
+ * Só estende (nunca encurta). Quando começa um novo período, zera os cortes,
+ * como o botão Reativar do painel já fazia.
+ */
+function montarRenovacao(sub: any, novoFim: string): Record<string, any> {
+  const fimAtual = soData(sub?.endDate);
+  const upd: Record<string, any> = { status: "ATIVA" };
+  if (!fimAtual || novoFim > fimAtual) {
+    upd.endDate         = novoFim;
+    upd.cutsThisPeriod  = 0;
+    upd.periodStartDate = spDate(0);
+    upd.blockedReason   = null;
+    if (Array.isArray(sub?.memberCuts)) {
+      upd.memberCuts = sub.memberCuts.map((mc: any) => ({ ...mc, cutsUsed: 0 }));
+    }
+  }
+  return upd;
+}
+
+/** Acha a assinatura pela referência "sub_<id>" ou pelo id da assinatura no Asaas */
+async function acharAssinatura(extRef: string, asaasSubId?: string) {
+  if (extRef && extRef.startsWith("sub_")) {
+    const d = await db.collection("subscriptions").doc(extRef.slice(4)).get();
+    if (d.exists) return d;
+  }
+  if (asaasSubId) {
+    const q = await db.collection("subscriptions")
+      .where("asaasSubscriptionId", "==", asaasSubId).limit(1).get();
+    if (!q.empty) return q.docs[0];
+  }
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────
 // WEBHOOK — Asaas pagamento confirmado
 // Cadastrar no Asaas: Configurações → Integrações → Webhooks
 // URL: https://us-central1-financeiro-a7116.cloudfunctions.net/asaasWebhook
@@ -745,27 +824,30 @@ export const asaasWebhook = onRequest(
       }
 
       // ── Cobrança de assinatura (ref: sub_subscriptionId) ──
-      if (extRef.startsWith("sub_") && (status === "PAYMENT_RECEIVED" || status === "PAYMENT_CONFIRMED")) {
-        const subId = extRef.replace("sub_", "");
-        const subDoc = await db.collection("subscriptions").doc(subId).get();
-        if (subDoc.exists) {
+      // Localiza pela referência "sub_<id>" OU pelo id da assinatura no Asaas
+      const pagoSub = status === "PAYMENT_RECEIVED" || status === "PAYMENT_CONFIRMED";
+      if (pagoSub && (extRef.startsWith("sub_") || payment.subscription)) {
+        const subDoc = await acharAssinatura(extRef, payment.subscription);
+        if (subDoc) {
           const sub = subDoc.data()!;
           const wasPending = sub.status === "PENDENTE_PAGAMENTO";
+          const cfgSub  = (await db.collection("config").doc("main").get()).data() || {};
+          const planSub = (cfgSub.vipPlans || []).find((p: any) => p.id === sub.planId);
 
-          await subDoc.ref.update({
-            status:             "ATIVA",
-            lastPaymentDate:    new Date().toISOString(),
-            lastAsaasPaymentId: payment.id,
-          });
-          console.log(`✅ Assinatura ${subId} ativada/renovada via webhook`);
+          // Renova o vencimento: cobre até (vencimento da cobrança + 1 ciclo).
+          // Idempotente: o Asaas manda RECEIVED e CONFIRMED para o mesmo pagamento.
+          const novoFim = somarCiclo(payment.dueDate || spDate(0), cicloAsaas(planSub));
+          const update  = montarRenovacao(sub, novoFim);
+          update.lastPaymentDate    = new Date().toISOString();
+          update.lastAsaasPaymentId = payment.id;
+          await subDoc.ref.update(update);
+          console.log(`✅ Assinatura ${subDoc.id} paga (${payment.id}) → ATIVA até ${update.endDate || soData(sub.endDate)}`);
 
           // ── Dispara WhatsApp apenas na 1ª ativação (era PENDENTE_PAGAMENTO) ──
           if (wasPending) {
             const clientPhone = (sub.clientPhone || "").replace(/\D/g, "");
             if (clientPhone) {
-              const endDate = typeof sub.endDate === "string"
-                ? sub.endDate.split("T")[0]
-                : new Date(sub.endDate?.toDate?.() || sub.endDate).toISOString().split("T")[0];
+              const endDate = update.endDate || soData(sub.endDate);
 
               await send(clientPhone, T.vipAtivado, [
                 { name: "cliente_nome",    value: sub.clientName || "Cliente" },
@@ -792,13 +874,18 @@ export const asaasWebhook = onRequest(
       }
 
       // ── Pagamento vencido ──
-      if (status === "PAYMENT_OVERDUE") {
-        if (extRef.startsWith("sub_")) {
-          const subId = extRef.replace("sub_", "");
-          const subDoc = await db.collection("subscriptions").doc(subId).get();
-          if (subDoc.exists) {
+      // Só marca VENCIDA se o período pago já acabou. Assim, uma cobrança em aberto
+      // no Asaas (ex.: cliente que pagou na mão) não deixa inadimplente quem está em dia.
+      if (status === "PAYMENT_OVERDUE" && (extRef.startsWith("sub_") || payment.subscription)) {
+        const subDoc = await acharAssinatura(extRef, payment.subscription);
+        if (subDoc) {
+          const sub = subDoc.data()!;
+          const fim = soData(sub.endDate);
+          if (fim && fim >= spDate(0)) {
+            console.log(`ℹ️ Cobrança ${payment.id} vencida no Asaas, mas assinatura ${subDoc.id} está paga até ${fim}: status mantido`);
+          } else if (sub.status !== "CANCELADA") {
             await subDoc.ref.update({ status: "VENCIDA" });
-            console.log(`⚠️ Assinatura ${subId} marcada como VENCIDA via webhook`);
+            console.log(`⚠️ Assinatura ${subDoc.id} marcada como VENCIDA via webhook`);
           }
         }
       }
