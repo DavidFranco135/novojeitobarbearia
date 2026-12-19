@@ -204,8 +204,7 @@ export const onSubscriptionCreated = onDocumentCreated(
 // ─────────────────────────────────────────────────────────────
 // SCHEDULED 1 — Lembrete 24h antes (todo dia às 10:00)
 // ─────────────────────────────────────────────────────────────
-export const sendReminders24h = onSchedule(
-  { schedule: "0 10 * * *", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] },
+const sendReminders24h = (
   async () => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -236,8 +235,7 @@ export const sendReminders24h = onSchedule(
 // SCHEDULED 2 — Lembrete 1h antes (toda hora em ponto)
 // Usa flag wppLembrete1hSent no agendamento para não repetir
 // ─────────────────────────────────────────────────────────────
-export const sendReminders1h = onSchedule(
-  { schedule: "0 * * * *", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] },
+const sendReminders1h = (
   async () => {
     const now      = new Date();
     const todayStr = now.toISOString().split("T")[0];
@@ -276,8 +274,7 @@ export const sendReminders1h = onSchedule(
 // ─────────────────────────────────────────────────────────────
 // SCHEDULED 3 — Agenda diária para cada barbeiro (07:00)
 // ─────────────────────────────────────────────────────────────
-export const sendDailyAgenda = onSchedule(
-  { schedule: "0 8 * * *", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] }, // ← mude para "0 7 * * *" em produção
+const sendDailyAgenda = (
   async () => {
     const todayStr       = new Date().toISOString().split("T")[0];
     const todayFormatted = fmt(todayStr);
@@ -328,8 +325,7 @@ export const sendDailyAgenda = onSchedule(
 // ─────────────────────────────────────────────────────────────
 // SCHEDULED 4 — VIP vencendo em 3 dias (todo dia às 09:00)
 // ─────────────────────────────────────────────────────────────
-export const sendVipExpiry3days = onSchedule(
-  { schedule: "0 9 * * *", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] },
+const sendVipExpiry3days = (
   async () => {
     const d3 = new Date();
     d3.setDate(d3.getDate() + 3);
@@ -361,8 +357,7 @@ export const sendVipExpiry3days = onSchedule(
 // ─────────────────────────────────────────────────────────────
 // SCHEDULED 5 — VIP vencendo em 1 dia (todo dia às 09:05)
 // ─────────────────────────────────────────────────────────────
-export const sendVipExpiry1day = onSchedule(
-  { schedule: "5 9 * * *", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] },
+const sendVipExpiry1day = (
   async () => {
     const d1 = new Date();
     d1.setDate(d1.getDate() + 1);
@@ -394,8 +389,7 @@ export const sendVipExpiry1day = onSchedule(
 // ─────────────────────────────────────────────────────────────
 // SCHEDULED 6 — Clientes inativos 30+ dias (toda segunda 09:10)
 // ─────────────────────────────────────────────────────────────
-export const sendInactiveClients = onSchedule(
-  { schedule: "10 9 * * 1", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] },
+const sendInactiveClients = (
   async () => {
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - 30);
@@ -476,8 +470,7 @@ export const onAppointmentCancelled = onDocumentUpdated(
 // ─────────────────────────────────────────────────────────────
 // SCHEDULED 7 — Aniversariantes do dia (todo dia às 09:30)
 // ─────────────────────────────────────────────────────────────
-export const sendBirthdayMessages = onSchedule(
-  { schedule: "30 9 * * *", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] },
+const sendBirthdayMessages = (
   async () => {
     const hoje = new Date();
     const mmdd  = `${String(hoje.getMonth() + 1).padStart(2, "0")}-${String(hoje.getDate()).padStart(2, "0")}`;
@@ -505,8 +498,7 @@ export const sendBirthdayMessages = onSchedule(
 // ─────────────────────────────────────────────────────────────
 // SCHEDULED 8 — Lembrete manutenção 15-20 dias (todo dia 10:30)
 // ─────────────────────────────────────────────────────────────
-export const sendMaintenanceReminders = onSchedule(
-  { schedule: "30 10 * * *", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] },
+const sendMaintenanceReminders = (
   async () => {
     const snap = await db.collection("clients").get();
     let count = 0;
@@ -549,8 +541,7 @@ export const sendMaintenanceReminders = onSchedule(
 // SCHEDULED 9 — Promoção dia fraco (toda terça e quinta 11:00)
 // Detecta dias com poucos agendamentos e avisa clientes inativos há 15-45 dias
 // ─────────────────────────────────────────────────────────────
-export const sendPromoDiaFraco = onSchedule(
-  { schedule: "0 11 * * 2,4", timeZone: "America/Sao_Paulo", secrets: [SECRET_PHONE_ID, SECRET_TOKEN] },
+const sendPromoDiaFraco = (
   async () => {
     // Verifica se amanhã tem poucos agendamentos (< 3)
     const tomorrow = new Date();
@@ -1162,5 +1153,55 @@ export const whatsappReply = onRequest(
       console.error("whatsappReply error:", err);
       res.status(500).json({ error: err.message });
     }
+  }
+);
+
+// ─────────────────────────────────────────────────────────────
+// AGENDADOR ÚNICO — substitui as 9 tarefas agendadas separadas.
+// O Cloud Scheduler cobra por tarefa (3 grátis por conta); com uma só,
+// a cobrança some. Os horários continuam EXATAMENTE os mesmos de antes:
+// roda nos minutos 0, 5, 10 e 30 de cada hora (horário de São Paulo) e
+// dispara cada automação no seu horário original.
+// ─────────────────────────────────────────────────────────────
+const AUTOMACOES: { nome: string; quando: (h: number, m: number, dow: number) => boolean; run: () => Promise<any> }[] = [
+  { nome: "sendReminders1h",          quando: (h, m)      => m === 0,                                  run: sendReminders1h },          // antes: "0 * * * *"
+  { nome: "sendDailyAgenda",          quando: (h, m)      => h === 8  && m === 0,                      run: sendDailyAgenda },          // antes: "0 8 * * *"
+  { nome: "sendVipExpiry3days",       quando: (h, m)      => h === 9  && m === 0,                      run: sendVipExpiry3days },       // antes: "0 9 * * *"
+  { nome: "sendVipExpiry1day",        quando: (h, m)      => h === 9  && m === 5,                      run: sendVipExpiry1day },        // antes: "5 9 * * *"
+  { nome: "sendInactiveClients",      quando: (h, m, dow) => h === 9  && m === 10 && dow === 1,        run: sendInactiveClients },      // antes: "10 9 * * 1"
+  { nome: "sendBirthdayMessages",     quando: (h, m)      => h === 9  && m === 30,                     run: sendBirthdayMessages },     // antes: "30 9 * * *"
+  { nome: "sendReminders24h",         quando: (h, m)      => h === 10 && m === 0,                      run: sendReminders24h },         // antes: "0 10 * * *"
+  { nome: "sendMaintenanceReminders", quando: (h, m)      => h === 10 && m === 30,                     run: sendMaintenanceReminders }, // antes: "30 10 * * *"
+  { nome: "sendPromoDiaFraco",        quando: (h, m, dow) => h === 11 && m === 0 && (dow === 2 || dow === 4), run: sendPromoDiaFraco }, // antes: "0 11 * * 2,4"
+];
+
+/** Hora, minuto e dia da semana (0 = domingo) de um instante, no fuso de São Paulo */
+function horaSP(d: Date): { h: number; m: number; dow: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23",
+  }).formatToParts(d);
+  const get = (t: string) => parts.find(p => p.type === t)?.value || "";
+  const dias = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return { h: Number(get("hour")), m: Number(get("minute")), dow: dias.indexOf(get("weekday")) };
+}
+
+export const agendadorAutomacoes = onSchedule(
+  {
+    schedule: "0,5,10,30 * * * *",
+    timeZone: "America/Sao_Paulo",
+    secrets: [SECRET_PHONE_ID, SECRET_TOKEN],
+    timeoutSeconds: 540,
+  },
+  async (event) => {
+    // Usa o horário agendado (não o de execução), para um atraso de segundos não mudar o horário.
+    const quando = event?.scheduleTime ? new Date(event.scheduleTime) : new Date();
+    const { h, m, dow } = horaSP(quando);
+    const doHorario = AUTOMACOES.filter(a => a.quando(h, m, dow));
+    if (doHorario.length === 0) return;
+    // Cada automação roda de forma independente: se uma falhar, as outras seguem (como antes).
+    const res = await Promise.allSettled(doHorario.map(a => a.run()));
+    res.forEach((r, i) => {
+      if (r.status === "rejected") console.error(`❌ ${doHorario[i].nome} falhou:`, r.reason);
+    });
   }
 );
