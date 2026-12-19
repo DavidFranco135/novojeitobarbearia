@@ -508,6 +508,14 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
   const [isDragging, setIsDragging] = useState(false);
   const [startX, setStartX] = useState(0);
   const [scrollLeft, setScrollLeft] = useState(0);
+  // ── Link só dos planos: https://novojeitobarbearia.com.br/?planos=1 ──
+  // Mostra uma página com todos os planos para o cliente escolher (mesmo botão "Quero esse plano" da página inicial).
+  const [soPlanos, setSoPlanos] = useState<boolean>(() => new URLSearchParams(window.location.search).get('planos') === '1');
+  const sairDosPlanos = () => {
+    setSoPlanos(false);
+    try { window.history.replaceState(null, '', window.location.pathname); } catch {}
+    window.scrollTo({ top: 0 });
+  };
   const destaqueRef = React.useRef<HTMLDivElement>(null);
   const experienciaRef = React.useRef<HTMLDivElement>(null);
   const membroRef = React.useRef<HTMLDivElement>(null);
@@ -1247,7 +1255,70 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
 
   return (
     <div className={`min-h-screen flex flex-col theme-transition ${theme === 'light' ? 'bg-[#F3F4F6] text-black' : 'bg-[#050505] text-white'}`}>
-      {view === 'HOME' && (
+      {view === 'HOME' && soPlanos && (() => {
+        const planosAtivos = ((config as any).vipPlans || []).filter((pl: any) => pl.status === 'ATIVO');
+        return (
+          <div className="animate-in fade-in flex flex-col min-h-screen">
+            <header className="relative overflow-hidden flex flex-col items-center justify-center py-14 px-6">
+              <img src={config.coverImage || '/cover.jpg'} onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/cover.jpg'; }} className="absolute inset-0 w-full h-full object-cover brightness-[0.35]" alt="" />
+              <div className={`absolute inset-0 bg-gradient-to-t ${theme === 'light' ? 'from-[#F3F4F6] via-transparent to-transparent' : 'from-[#050505] via-transparent to-transparent'}`}></div>
+              <div className="relative z-10 text-center">
+                <div className="w-24 h-24 rounded-3xl gradiente-ouro p-1 mx-auto mb-5"><div className="w-full h-full rounded-[1.3rem] bg-black overflow-hidden"><img src={config.logo || '/logo.png'} className="w-full h-full object-cover" alt="" /></div></div>
+                <h1 className="text-3xl md:text-5xl font-black font-display italic tracking-tight text-white">{config.name}</h1>
+                <p className="text-[#C58A4A] text-[10px] font-black uppercase tracking-[0.4em] mt-3">Escolha o seu plano</p>
+              </div>
+            </header>
+            <main className="max-w-5xl mx-auto w-full px-6 flex-1 relative z-30 pb-24">
+              {planosAtivos.length === 0 ? (
+                <p className={`text-center py-16 ${theme === 'light' ? 'text-zinc-600' : 'text-zinc-400'}`}>No momento não há planos disponíveis.</p>
+              ) : (
+                <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                  {planosAtivos.map((plan: any) => (
+                    <div key={plan.id} className={`rounded-2xl p-5 border relative overflow-hidden flex flex-col ${!!plan.featured ? 'border-[#C58A4A]/40 bg-gradient-to-br from-[#C58A4A]/10 to-transparent' : theme === 'light' ? 'bg-white border-zinc-200' : 'cartao-vidro border-white/10'}`}>
+                      {!!plan.featured && <div className="absolute top-0 inset-x-0 h-1 gradiente-ouro"></div>}
+                      <div className="flex items-center gap-2 mb-3">
+                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${!!plan.featured ? 'gradiente-ouro' : 'bg-white/5 border border-white/10'}`}>
+                          <Crown size={16} className={!!plan.featured ? 'text-black' : 'text-[#C58A4A]'} />
+                        </div>
+                        <div>
+                          <p className={`font-black text-base ${theme === 'light' ? 'text-zinc-900' : 'text-white'}`}>{plan.name}</p>
+                          {plan.discount && plan.discount > 0 ? <span className="text-[8px] font-black text-emerald-500 uppercase bg-emerald-500/10 px-1.5 py-0.5 rounded-full">{plan.discount}% OFF</span> : null}
+                        </div>
+                      </div>
+                      <p className={`text-3xl font-black mb-1 ${!!plan.featured ? 'text-[#C58A4A]' : theme === 'light' ? 'text-zinc-900' : 'text-white'}`}>
+                        R$ {plan.price.toFixed(2)}
+                        <span className={`text-xs font-bold ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-400'}`}>/{plan.period === 'MENSAL' ? 'mês' : plan.period === 'ANUAL' ? 'ano' : plan.period === 'SEMANAL' ? 'sem' : 'período'}</span>
+                      </p>
+                      {plan.maxCuts && (
+                        <p className="text-[9px] font-black text-[#C58A4A] uppercase tracking-widest mb-2">✂️ {plan.maxCuts} cortes incluídos</p>
+                      )}
+                      <div className="space-y-1.5 mb-5 flex-1">
+                        {(plan.benefits || []).map((benefit: string, bi: number) => (
+                          <div key={bi} className="flex items-start gap-2">
+                            <CheckCircle2 size={13} className="text-[#C58A4A] shrink-0 mt-0.5" />
+                            <p className={`text-xs ${theme === 'light' ? 'text-zinc-700' : 'text-zinc-300'}`}>{benefit}</p>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        onClick={() => { setVipModal(plan); setVipForm({ name: loggedClient?.name||'', phone: loggedClient?.phone||'', cpf: (loggedClient as any)?.cpfCnpj||'' }); setVipPayLink(null); setVipError(null); }}
+                        className={`w-full py-3.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all hover:scale-105 ${!!plan.featured ? 'gradiente-ouro text-black shadow-lg' : theme === 'light' ? 'bg-zinc-100 text-zinc-900 hover:bg-zinc-200' : 'bg-white/10 text-white border border-white/10 hover:bg-white/20'}`}
+                      >
+                        Quero esse plano
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="text-center mt-10">
+                <button onClick={sairDosPlanos} className="text-[#C58A4A] text-[10px] font-black uppercase tracking-widest hover:underline">Ver o site completo da barbearia</button>
+              </div>
+            </main>
+          </div>
+        );
+      })()}
+
+      {view === 'HOME' && !soPlanos && (
         <div className="animate-in fade-in flex flex-col min-h-screen">
           <header className="relative h-[65vh] overflow-hidden flex flex-col items-center justify-center">
             <img src={config.coverImage || '/cover.jpg'} onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/cover.jpg'; }} className="absolute inset-0 w-full h-full object-cover brightness-50" alt="Capa" />
@@ -1306,7 +1377,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
 
              {/* ── PLANOS VIP — logo após Destaques ───────────────────── */}
              {config.vipPlans && config.vipPlans.filter(p => p.status === 'ATIVO').length > 0 && (
-               <section className="mb-16">
+               <section id="planos" className="mb-16 scroll-mt-6">
                  <h2 className={`text-2xl font-black font-display italic mb-8 flex items-center gap-6 ${theme === 'light' ? 'text-zinc-900' : 'text-white'}`}>
                    Planos VIP <Crown size={22} className="text-[#C58A4A]" />
                    <div className="h-1 flex-1 gradiente-ouro opacity-10"></div>
