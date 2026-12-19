@@ -825,7 +825,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
       // Gera link de pagamento Asaas apenas se cliente escolheu pagar online
       if (wantsPayNow) {
         try {
-          const asaasKey = (config as any).asaasKey || '';
+          const asaasKey = ((config as any).asaasKey || ((config as any).asaasEnabled ? 'server' : ''));
           const asaasEnv = (config as any).asaasEnv || 'sandbox';
           if (asaasKey) {
             const proxy = (endpoint: string, method = 'GET', body?: any) =>
@@ -1078,7 +1078,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
     const phone = loggedClient?.phone || vipForm.phone.trim();
     const cpf   = (loggedClient as any)?.cpfCnpj || vipForm.cpf.trim();
     if (!name || !phone) { setVipError('Preencha nome e telefone.'); return; }
-    const asaasKey = (config as any).asaasKey || '';
+    const asaasKey = ((config as any).asaasKey || ((config as any).asaasEnabled ? 'server' : ''));
     const asaasEnv = (config as any).asaasEnv || 'sandbox';
     if (!asaasKey) {
       const w = `Ola! Quero assinar o plano ${vipModal.name} (R$ ${vipModal.price.toFixed(2)}).`;
@@ -3309,7 +3309,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                       {bookingError && <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-500 text-[10px] font-black uppercase text-center">{bookingError}</div>}
                       
                       {/* Opção de pagamento antecipado */}
-                      {(config as any).asaasKey && (
+                      {((config as any).asaasKey || (config as any).asaasEnabled) && (
                         <div className={`p-4 rounded-2xl border ${theme === 'light' ? 'bg-zinc-50 border-zinc-200' : 'bg-white/5 border-white/10'}`}>
                           <p className={`text-[9px] font-black uppercase tracking-widest mb-3 ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-500'}`}>💳 Deseja pagar agora?</p>
                           <div className="flex gap-2">

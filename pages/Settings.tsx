@@ -493,14 +493,17 @@ const Settings: React.FC = () => {
               <div className="space-y-4">
                 <div className="space-y-2">
                   <label className={`text-[10px] font-black uppercase tracking-widest ${isDark ? 'text-zinc-400' : 'text-zinc-600'}`}>Chave de API</label>
-                  <input
-                    type="password"
-                    placeholder="$aas_... (cole sua chave de API)"
-                    value={(formData as any).asaasKey || ''}
-                    onChange={e => setFormData({ ...formData, asaasKey: e.target.value } as any)}
-                    className={`w-full border p-4 rounded-2xl outline-none font-mono text-sm transition-all ${isDark ? 'bg-white/5 border-white/10 text-white focus:border-[#00a650]' : 'bg-zinc-50 border-zinc-300 text-zinc-900 focus:border-[#00a650]'}`}
-                  />
-                  <p className={`text-[9px] ${isDark ? 'text-zinc-500' : 'text-zinc-400'}`}>Encontre em: Asaas → Minha Conta → Integrações → Chave de API</p>
+                  {/* A chave do Asaas fica guardada só no servidor (Secret Manager do Firebase),
+                      nunca no banco público. Aqui só se liga/desliga a integração. */}
+                  <label className={`flex items-center gap-3 w-full border p-4 rounded-2xl cursor-pointer transition-all ${isDark ? 'bg-white/5 border-white/10 text-white' : 'bg-zinc-50 border-zinc-300 text-zinc-900'}`}>
+                    <input
+                      type="checkbox"
+                      checked={!!((formData as any).asaasEnabled || (formData as any).asaasKey)}
+                      onChange={e => setFormData({ ...formData, asaasEnabled: e.target.checked } as any)}
+                    />
+                    <span className="text-sm font-bold">Integração Asaas ativada</span>
+                  </label>
+                  <p className={`text-[9px] ${isDark ? 'text-zinc-500' : 'text-zinc-400'}`}>🔒 A chave fica protegida no servidor (Firebase). Para trocá-la, rode o PUBLICAR-FUNCOES.bat.</p>
                 </div>
                 <div className="space-y-2">
                   <label className={`text-[10px] font-black uppercase tracking-widest ${isDark ? 'text-zinc-400' : 'text-zinc-600'}`}>Ambiente</label>

@@ -1007,13 +1007,14 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
   // ── ASAAS: gera cobrança PIX ou link de pagamento ─────────
   const asaasRequest = async (endpoint: string, method = 'GET', body?: any) => {
     // Lê do state React; se vazio busca direto do Firestore (evita closure desatualizado)
-    let key = (config as any).asaasKey || '';
+    // A chave real fica só no servidor (Secret Manager). 'server' = Asaas ativado.
+    let key = ((config as any).asaasKey || ((config as any).asaasEnabled ? 'server' : ''));
     let env = (config as any).asaasEnv || 'sandbox';
     if (!key) {
       try {
         const snap = await getDoc(doc(db, 'config', 'main'));
         if (snap.exists()) {
-          key = (snap.data() as any).asaasKey || '';
+          key = (snap.data() as any).asaasKey || ((snap.data() as any).asaasEnabled ? 'server' : '');
           env = (snap.data() as any).asaasEnv || 'sandbox';
         }
       } catch (_) {}
@@ -1151,7 +1152,7 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
     // ── LINK: gera cobrança no Asaas mas NÃO finaliza ────────
     // O status só muda para CONCLUIDO_PAGO quando o webhook confirmar o pagamento
     let result: { pixCode?: string; pixQrCode?: string; paymentLink?: string; _method?: string } = { _method: 'LINK' };
-    const asaasKey = (config as any).asaasKey || '';
+    const asaasKey = ((config as any).asaasKey || ((config as any).asaasEnabled ? 'server' : ''));
 
     if (asaasKey) {
       try {
@@ -1364,7 +1365,7 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
     let resolvedInvoiceUrl = '';
 
     // ── Asaas: pula se pagamento é dinheiro OU se já tem ID do Asaas ─────
-    const asaasKey = (config as any).asaasKey || '';
+    const asaasKey = ((config as any).asaasKey || ((config as any).asaasEnabled ? 'server' : ''));
     const asaasEnv = (config as any).asaasEnv || 'sandbox';
     if (asaasKey && !isDinheiro && !(data as any).asaasSubscriptionId) {
       try {

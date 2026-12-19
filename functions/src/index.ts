@@ -17,6 +17,8 @@ const db = admin.firestore();
 const SECRET_PHONE_ID    = defineSecret("PHONE_NUMBER_ID");
 const SECRET_TOKEN       = defineSecret("ACCESS_TOKEN");
 const SECRET_VERIFY      = defineSecret("WHATSAPP_VERIFY_TOKEN");
+// Chave da API do Asaas: guardada só no Secret Manager (antes ficava no config público).
+const SECRET_ASAAS       = defineSecret("ASAAS_API_KEY");
 
 // Região padrão para todas as funções
 setGlobalOptions({ region: "us-central1" });
@@ -637,13 +639,26 @@ export const onAppointmentCashback = onDocumentUpdated(
 // HTTP PROXY — Asaas API (evita bloqueio CORS no browser)
 // ─────────────────────────────────────────────────────────────
 export const asaasProxy = onRequest(
-  { cors: true, region: "us-central1" },
+  { cors: true, region: "us-central1", secrets: [SECRET_ASAAS] },
   async (req, res) => {
     if (req.method !== "POST") { res.status(405).send("Method Not Allowed"); return; }
 
-    const { endpoint, method = "GET", body, key, env } = req.body;
+    const { endpoint, method = "GET", body, env } = req.body;
 
+    // A chave vem do servidor; a enviada pelo navegador é ignorada quando a do servidor existe.
+    const key = (SECRET_ASAAS.value() || "").trim() || (req.body.key !== "server" ? req.body.key : "");
     if (!key) { res.status(400).json({ error: "Asaas key not configured" }); return; }
+
+    // Só as operações que o site usa: clientes, cobranças e assinaturas.
+    // Bloqueia o resto da conta (transferências, saques, estornos, dados da conta...).
+    const ep = String(endpoint || "");
+    const permitido = /^\/(customers|payments|subscriptions)(\/|\?|$)/.test(ep) && !/refund|\.\./i.test(ep);
+    const metodo = String(method).toUpperCase();
+    if (!permitido || !["GET", "POST", "PUT", "DELETE"].includes(metodo)) {
+      console.warn(`asaasProxy bloqueou ${metodo} ${ep}`);
+      res.status(403).json({ error: "Operação não permitida" });
+      return;
+    }
 
     const base = env === "producao"
       ? "https://api.asaas.com/v3"
