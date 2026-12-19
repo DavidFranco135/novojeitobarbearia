@@ -271,6 +271,7 @@ const App: React.FC = () => {
       case 'financial':     return <Financial />;
       case 'suggestions':   return <Suggestions />;
       case 'automacoes':    return <Automacoes />;
+      case 'galeria':       return <GaleriaCortes />;
       case 'settings':      return <Settings />;
       case 'staff':         return <Staff />;
       case 'inbox':         return <Inbox />;
