@@ -236,15 +236,12 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
       onSnapshot(collection(db, COLLECTIONS.PROFESSIONALS), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as Professional)); setProfessionals(list); writeCache('professionals', list); }),
       onSnapshot(collection(db, COLLECTIONS.SERVICES), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as Service)); setServices(list); writeCache('services', list); }),
       onSnapshot(collection(db, COLLECTIONS.APPOINTMENTS), snap => setAppointments(snap.docs.map(d => ({ id: d.id, ...d.data() } as Appointment)))),
-      onSnapshot(collection(db, COLLECTIONS.FINANCIAL), snap => setFinancialEntries(snap.docs.map(d => ({ id: d.id, ...d.data() } as FinancialEntry)))),
-      onSnapshot(collection(db, COLLECTIONS.NOTIFICATIONS), snap => setNotifications(snap.docs.map(d => ({ id: d.id, ...d.data() } as Notification)))),
       onSnapshot(collection(db, COLLECTIONS.SUGGESTIONS), snap => setSuggestions(snap.docs.map(d => ({ id: d.id, ...d.data() } as Suggestion)))),
       onSnapshot(collection(db, COLLECTIONS.LOYALTY_CARDS), snap => setLoyaltyCards(snap.docs.map(d => ({ id: d.id, ...d.data() } as LoyaltyCard)))),
       onSnapshot(collection(db, COLLECTIONS.SUBSCRIPTIONS), snap => setSubscriptions(snap.docs.map(d => ({ id: d.id, ...d.data() } as Subscription)))),
       onSnapshot(collection(db, COLLECTIONS.REFERRALS), snap => setReferrals(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
       onSnapshot(collection(db, COLLECTIONS.PARTNERS), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as Partner)); setPartners(list); writeCache('partners', list); }),
       onSnapshot(collection(db, COLLECTIONS.BLOCKED_SLOTS), snap => setBlockedSlots(snap.docs.map(d => ({ id: d.id, ...d.data() } as BlockedSlot)))),
-      onSnapshot(collection(db, COLLECTIONS.INACTIVITY_CAMPAIGNS), snap => setInactivityCampaigns(snap.docs.map(d => ({ id: d.id, ...d.data() } as InactivityCampaign)))),
       onSnapshot(collection(db, 'staff'), snap => setStaff(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
       onSnapshot(collection(db, COLLECTIONS.PRODUCTS), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() })); setProducts(list); writeCache('products', list); }),
       // ── NOVO: Escuta em tempo real para benefícios ──
@@ -275,6 +272,21 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
     setLoading(false);
     return () => unsubscribers.forEach(unsub => unsub());
   }, []);
+
+  // Coleções usadas só pelo painel (financeiro, notificações e campanhas de
+  // inatividade): são baixadas apenas para admin/equipe logados. Quem só visita
+  // o site ou é cliente nunca usa esses dados, e cada documento baixado é uma
+  // leitura cobrada do Firestore. Para o painel o funcionamento é o mesmo.
+  const isPanelUser = !!user && user.role !== 'CLIENTE';
+  useEffect(() => {
+    if (!isPanelUser) return;
+    const unsubscribers = [
+      onSnapshot(collection(db, COLLECTIONS.FINANCIAL), snap => setFinancialEntries(snap.docs.map(d => ({ id: d.id, ...d.data() } as FinancialEntry)))),
+      onSnapshot(collection(db, COLLECTIONS.NOTIFICATIONS), snap => setNotifications(snap.docs.map(d => ({ id: d.id, ...d.data() } as Notification)))),
+      onSnapshot(collection(db, COLLECTIONS.INACTIVITY_CAMPAIGNS), snap => setInactivityCampaigns(snap.docs.map(d => ({ id: d.id, ...d.data() } as InactivityCampaign)))),
+    ];
+    return () => unsubscribers.forEach(unsub => unsub());
+  }, [isPanelUser]);
 
   // ── ─────────────────────────────────────────────────────────
   // CRON SIMULADO: roda uma vez por sessão quando os dados
