@@ -1,6 +1,7 @@
 import { initializeApp } from "firebase/app";
 import { initializeFirestore } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
+import { getFunctions } from "firebase/functions";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDx2p5tkMaeAjL6WrHNxFvK7rKZ77iFZ4w",
@@ -19,3 +20,4 @@ export const app = initializeApp(firebaseConfig);
 // troca de método em segundos em vez de ficar esperando (era o que deixava o app lento a abrir no celular).
 export const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
 export const auth = getAuth(app);
+export const functions = getFunctions(app, "us-central1");

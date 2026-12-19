@@ -5,7 +5,27 @@ import {
   LoyaltyCard, Subscription, Partner, BlockedSlot, InactivityCampaign,
   ClientBenefit  // ── NOVO ──
 } from './types';
-import { db } from './firebase';
+import { db, auth, functions } from './firebase';
+import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
+
+// ── Acesso seguro ─────────────────────────────────────────────
+// As senhas ficam no Firebase Authentication (criptografadas). O servidor
+// diz qual é a conta (função "entrar") e o navegador entra com a senha.
+// O prefixo existe porque o Firebase exige 6+ caracteres (as senhas antigas podem ter 4).
+const PAD_SENHA = 'nj#2026::';
+export const chamarFuncao = async (nome: string, dados: any): Promise<any> => {
+  try {
+    const r = await httpsCallable(functions, nome)(dados);
+    return r.data;
+  } catch (e: any) {
+    const err: any = new Error(e?.message || 'Erro');
+    err.code = String(e?.code || '').replace('functions/', '');
+    throw err;
+  }
+};
+/** Cliente sem senha = cadastro feito pela barbearia que ainda não criou senha. */
+export const clienteSemSenha = (c: any) => !!c && !c.temSenha && !c.password;
 import {
   collection,
   doc,
@@ -181,6 +201,8 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
     return saved ? JSON.parse(saved) : null;
   });
 
+  // Conta segura (Firebase Authentication) ativa neste aparelho
+  const [fbUid, setFbUid] = useState<string | null>(null);
   const [clients, setClients] = useState<Client[]>([]);
   const [professionals, setProfessionals] = useState<Professional[]>(() => readCache<Professional[]>('professionals', []));
   const [services, setServices] = useState<Service[]>(() => readCache<Service[]>('services', []));
@@ -242,7 +264,6 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
       onSnapshot(collection(db, COLLECTIONS.REFERRALS), snap => setReferrals(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
       onSnapshot(collection(db, COLLECTIONS.PARTNERS), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() } as Partner)); setPartners(list); writeCache('partners', list); }),
       onSnapshot(collection(db, COLLECTIONS.BLOCKED_SLOTS), snap => setBlockedSlots(snap.docs.map(d => ({ id: d.id, ...d.data() } as BlockedSlot)))),
-      onSnapshot(collection(db, 'staff'), snap => setStaff(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
       onSnapshot(collection(db, COLLECTIONS.PRODUCTS), snap => { const list = snap.docs.map(d => ({ id: d.id, ...d.data() })); setProducts(list); writeCache('products', list); }),
       // ── NOVO: Escuta em tempo real para benefícios ──
       onSnapshot(collection(db, COLLECTIONS.CLIENT_BENEFITS), snap => setClientBenefits(snap.docs.map(d => ({ id: d.id, ...d.data() } as ClientBenefit)))),
@@ -277,13 +298,15 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
   // inatividade): são baixadas apenas para admin/equipe logados. Quem só visita
   // o site ou é cliente nunca usa esses dados, e cada documento baixado é uma
   // leitura cobrada do Firestore. Para o painel o funcionamento é o mesmo.
-  const isPanelUser = !!user && user.role !== 'CLIENTE';
+  // Só depois da conta segura estar ativa (as regras do banco exigem login para esses dados)
+  const isPanelUser = !!user && user.role !== 'CLIENTE' && !!fbUid && !fbUid.startsWith('cli_');
   useEffect(() => {
     if (!isPanelUser) return;
     const unsubscribers = [
       onSnapshot(collection(db, COLLECTIONS.FINANCIAL), snap => setFinancialEntries(snap.docs.map(d => ({ id: d.id, ...d.data() } as FinancialEntry)))),
       onSnapshot(collection(db, COLLECTIONS.NOTIFICATIONS), snap => setNotifications(snap.docs.map(d => ({ id: d.id, ...d.data() } as Notification)))),
       onSnapshot(collection(db, COLLECTIONS.INACTIVITY_CAMPAIGNS), snap => setInactivityCampaigns(snap.docs.map(d => ({ id: d.id, ...d.data() } as InactivityCampaign)))),
+      onSnapshot(collection(db, 'staff'), snap => setStaff(snap.docs.map(d => ({ id: d.id, ...d.data() })))),
     ];
     return () => unsubscribers.forEach(unsub => unsub());
   }, [isPanelUser]);
@@ -407,42 +430,72 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
 
   const toggleTheme = () => setTheme(prev => prev === 'dark' ? 'light' : 'dark');
 
-  const login = async (id: string, pass: string) => {
-    // Se config ainda não carregou a senha, busca direto do Firestore
-    let adminPass = (config as any).adminPassword;
-    if (!adminPass) {
-      try {
-        const snap = await getDoc(doc(db, COLLECTIONS.CONFIG, 'main'));
-        if (snap.exists()) adminPass = snap.data().adminPassword;
-      } catch {}
+  /**
+   * Login de admin, equipe ou cliente. Lança erro com:
+   *  code 'sem-senha' (cliente sem senha, com clientId), 'not-found' (não cadastrado) ou
+   *  'senha' (senha incorreta) — e mensagem 'Credenciais inválidas' como antes.
+   */
+  const login = async (id: string, pass: string, opts?: { naoDefinirCliente?: boolean }) => {
+    const ident = String(id || '').trim();
+    let r: any;
+    try {
+      r = await chamarFuncao('entrar', { identificador: ident, senha: pass });
+    } catch (e: any) {
+      const err: any = new Error('Credenciais inválidas');
+      err.code = e.code === 'not-found' ? 'not-found' : e.code === 'permission-denied' ? 'senha' : (e.code || 'erro');
+      err.detalhe = e.message;
+      throw err;
     }
-    adminPass = adminPass || '654326';
-    if (id === 'novojeitoadm@gmail.com' && pass === adminPass) {
-      const adminName = config.adminName || 'Novo Jeito';
-      const adminAvatar = config.logo || 'https://i.pravatar.cc/150';
-      setUser({ id: 'admin', name: adminName, email: id, role: 'ADMIN', avatar: adminAvatar });
-      return;
+    if (r?.precisaDefinirSenha) {
+      const err: any = new Error('Credenciais inválidas');
+      err.code = 'sem-senha'; err.clientId = r.clientId;
+      throw err;
     }
-    // Check staff members
-    const staffMember = staff.find((s: any) => s.email === id && s.password === pass && s.active !== false);
-    if (staffMember) {
-      setUser({ id: staffMember.id, name: staffMember.name, email: staffMember.email, role: staffMember.role, allowedPages: staffMember.allowedPages, defaultPage: staffMember.defaultPage, professionalId: staffMember.professionalId || null } as any);
-      return;
+    try {
+      await signInWithEmailAndPassword(auth, r.email, PAD_SENHA + pass);
+    } catch {
+      const err: any = new Error('Credenciais inválidas'); err.code = 'senha'; throw err;
     }
-    const client = clients.find(c => (c.phone === id || c.email === id) && c.password === pass);
-    if (client) {
-      setUser({ id: client.id, name: client.name, email: client.email, role: 'CLIENTE', phone: client.phone });
-    } else {
-      throw new Error('Credenciais inválidas');
+    if (r.tipo === 'admin') {
+      const u: any = { id: 'admin', name: config.adminName || 'Novo Jeito', email: ident, role: 'ADMIN', avatar: config.logo || 'https://i.pravatar.cc/150' };
+      setUser(u); return u;
     }
+    if (r.tipo === 'staff') {
+      const snap = await getDoc(doc(db, 'staff', r.id));
+      const s: any = snap.exists() ? { id: snap.id, ...snap.data() } : { id: r.id };
+      const u: any = { id: s.id, name: s.name, email: s.email, role: s.role, allowedPages: s.allowedPages, defaultPage: s.defaultPage, professionalId: s.professionalId || null };
+      setUser(u); return u;
+    }
+    const snap = await getDoc(doc(db, COLLECTIONS.CLIENTS, r.id));
+    const c: any = snap.exists() ? { id: snap.id, ...snap.data() } : { id: r.id };
+    const u: any = { id: c.id, name: c.name, email: c.email, role: 'CLIENTE', phone: c.phone };
+    if (!opts?.naoDefinirCliente) setUser(u);
+    return { ...u, cliente: c };
   };
 
-  const logout = () => setUser(null);
+  /** Cliente entra com a senha recém-criada (depois de definirSenha). */
+  const entrarComEmail = async (email: string, senha: string) => {
+    await signInWithEmailAndPassword(auth, email, PAD_SENHA + senha);
+  };
+
+  // Painel (admin/equipe) só continua logado com a conta segura ativa.
+  // Sessões do sistema antigo pedem login uma vez. Clientes não são afetados.
+  useEffect(() => onAuthStateChanged(auth, fbUser => {
+    setFbUid(fbUser ? fbUser.uid : null);
+    if (!fbUser) {
+      setUser(prev => {
+        if (prev && prev.role !== 'CLIENTE') { localStorage.removeItem('brb_user'); return null; }
+        return prev;
+      });
+    }
+  }), []);
+
+  const logout = () => { setUser(null); signOut(auth).catch(() => {}); };
 
   // ── Alterar senha do admin (salva no Firestore config) ────
   const changePassword = async (newPassword: string) => {
-    // Salva a nova senha no Firestore para persistência
-    await updateConfig({ adminPassword: newPassword } as any);
+    // A senha do admin fica só na conta segura (nunca mais no config público)
+    await chamarFuncao('definirSenha', { admin: true, senha: newPassword });
     // Atualiza o login check: se adminPassword existe no config, usa ele
   };
 
@@ -589,15 +642,22 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
     await updateDoc(doc(db, COLLECTIONS.PRODUCTS, productId), { stock: newStock });
   };
 
+  // A senha do colaborador vai para a conta segura, não para o banco
   const addStaff = async (data: any) => {
-    const ref = await addDoc(collection(db, 'staff'), { ...data, createdAt: new Date().toISOString() });
+    const { password, ...rest } = data || {};
+    const ref = await addDoc(collection(db, 'staff'), { ...rest, createdAt: new Date().toISOString() });
+    if (password) await chamarFuncao('definirSenha', { staffId: ref.id, senha: password });
     return ref.id;
   };
   const updateStaff = async (id: string, data: any) => {
-    await updateDoc(doc(db, 'staff', id), data);
+    const { password, ...rest } = data || {};
+    if (Object.keys(rest).length) await updateDoc(doc(db, 'staff', id), rest);
+    if (password) await chamarFuncao('definirSenha', { staffId: id, senha: password });
+    if ('active' in rest || 'role' in rest) await chamarFuncao('sincronizarColaborador', { staffId: id }).catch(() => {});
   };
   const deleteStaff = async (id: string) => {
     await deleteDoc(doc(db, 'staff', id));
+    await chamarFuncao('sincronizarColaborador', { staffId: id }).catch(() => {});
   };
 
   const updateUser = (data: Partial<User>) => {
@@ -610,11 +670,24 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
   };
 
   // ── CLIENTS ──────────────────────────────────────────────────
+  // Senha de cliente nunca vai para o banco: vai para a conta segura
   const addClient = async (data: any) => {
-    const docRef = await addDoc(collection(db, COLLECTIONS.CLIENTS), { ...data, totalSpent: 0, createdAt: new Date().toISOString() });
-    return { id: docRef.id, ...data } as Client;
+    const { password, ...rest } = data || {};
+    const docRef = await addDoc(collection(db, COLLECTIONS.CLIENTS), { ...rest, totalSpent: 0, createdAt: new Date().toISOString() });
+    let authEmail: string | undefined;
+    if (password) {
+      const r = await chamarFuncao('definirSenha', { clientId: docRef.id, senha: password });
+      authEmail = r?.email;
+      // Cliente que se cadastrou sozinho já fica com a sessão segura aberta
+      if (authEmail && (!user || user.role === 'CLIENTE')) await entrarComEmail(authEmail, password).catch(() => {});
+    }
+    return { id: docRef.id, ...rest, temSenha: !!password } as Client;
   };
-  const updateClient = async (id: string, data: any) => { await updateDoc(doc(db, COLLECTIONS.CLIENTS, id), data); };
+  const updateClient = async (id: string, data: any) => {
+    const { password, ...rest } = data || {};
+    if (Object.keys(rest).length) await updateDoc(doc(db, COLLECTIONS.CLIENTS, id), rest);
+    if (password) await chamarFuncao('definirSenha', { clientId: id, senha: password });
+  };
   const deleteClient = async (id: string) => { await deleteDoc(doc(db, COLLECTIONS.CLIENTS, id)); };
 
   // ── SERVICES ─────────────────────────────────────────────────
@@ -1335,6 +1408,8 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
   const updateConfig = async (data: Partial<ShopConfig>) => {
     const sanitize = (obj: any): any => JSON.parse(JSON.stringify(obj));
     const merged = sanitize({ ...config, ...data });
+    // Segredos nunca voltam para o config público
+    delete merged.adminPassword; delete merged.asaasKey;
     await setDoc(doc(db, COLLECTIONS.CONFIG, 'main'), merged, { merge: true });
   };
   const addShopReview = async (review: Omit<Review, 'id' | 'date'>) => {
@@ -1588,7 +1663,7 @@ export function BarberProvider({ children }: { children?: ReactNode }) {
       notifications, suggestions, config, loading, theme,
       loyaltyCards, subscriptions, partners, blockedSlots, inactivityCampaigns, referrals, createReferral, validateReferral, cancelReferral, changePassword,
       clientBenefits,  // ── NOVO ──
-      toggleTheme, login, logout, updateUser, staff, addStaff, updateStaff, deleteStaff,
+      toggleTheme, login, logout, entrarComEmail, updateUser, staff, addStaff, updateStaff, deleteStaff,
       products, addProduct, updateProduct, deleteProduct, decreaseProductStock,
       addClient, updateClient, deleteClient,
       addService, updateService, deleteService,

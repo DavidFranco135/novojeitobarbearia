@@ -3,12 +3,13 @@
 // Barbearia Novo Jeito — Automação WhatsApp Business API
 // ============================================================
 
-import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
+import { onDocumentCreated, onDocumentUpdated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
-import { onRequest } from "firebase-functions/v2/https";
+import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
 import { setGlobalOptions } from "firebase-functions/v2";
 import * as admin from "firebase-admin";
+import { randomInt } from "crypto";
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -970,6 +971,13 @@ export const whatsappInbox = onRequest(
         const changes = entry?.changes?.[0];
         const value = changes?.value;
 
+        // Código de acesso (verificação de senha): trata antes de responder à Meta
+        for (const m of value?.messages || []) {
+          if (m?.type === "text") {
+            try { await tratarCodigoDeAcesso(m.from, m.text?.body || ""); } catch (e) { console.error("verificação:", e); }
+          }
+        }
+
         // Confirma recebimento imediatamente (Meta exige < 20s)
         res.status(200).json({ received: true });
 
@@ -1220,3 +1228,403 @@ export const agendadorAutomacoes = onSchedule(
     });
   }
 );
+
+// =============================================================
+// ACESSO SEGURO — login, senhas e verificação pelo WhatsApp
+// -------------------------------------------------------------
+// As senhas ficam no Firebase Authentication (criptografadas pelo
+// Google). O banco não guarda mais senha nenhuma. O navegador só
+// recebe o "e-mail técnico" da conta e entra com a senha digitada.
+// A migração é automática: no primeiro login, a senha antiga é
+// conferida, vira conta segura e é apagada do banco.
+// =============================================================
+
+/** Prefixo fixo somado à senha: o Firebase exige no mínimo 6 caracteres e as senhas antigas podem ter 4. */
+const PAD_SENHA = "nj#2026::";
+const DOMINIO_ACESSO = "acesso.novojeitobarbearia.com.br";
+const ADMIN_EMAIL_PADRAO = "novojeitoadm@gmail.com";
+
+type Conta =
+  | { tipo: "admin"; uid: string; nome: string; legado: string | null; ref: admin.firestore.DocumentReference }
+  | { tipo: "staff"; uid: string; id: string; nome: string; role: string; legado: string | null; ref: admin.firestore.DocumentReference }
+  | { tipo: "cliente"; uid: string; id: string; nome: string; legado: string | null; ref: admin.firestore.DocumentReference };
+
+const emailDaConta = (uid: string) => `${uid}@${DOMINIO_ACESSO}`;
+const soDigitos = (s: any) => String(s || "").replace(/\D/g, "");
+
+/** Celular no formato canônico brasileiro (55 + DDD + número, sem o 9 extra) para comparar números. */
+function celularCanonico(s: any): string {
+  let d = soDigitos(s).replace(/^0+/, "");
+  if (!d.startsWith("55") && (d.length === 10 || d.length === 11)) d = "55" + d;
+  if (d.length === 13 && d.startsWith("55") && d[4] === "9") d = d.slice(0, 4) + d.slice(5);
+  return d;
+}
+
+function claimsDa(conta: Conta): Record<string, any> {
+  if (conta.tipo === "admin") return { painel: true, admin: true, role: "ADMIN" };
+  if (conta.tipo === "staff") return { painel: true, role: conta.role || "STAFF", staffId: conta.id };
+  return { cliente: true, clientId: conta.id };
+}
+
+async function contaExiste(uid: string): Promise<boolean> {
+  try { await admin.auth().getUser(uid); return true; } catch (e: any) {
+    if (e?.code === "auth/user-not-found") return false;
+    throw e;
+  }
+}
+
+/** Cria ou atualiza a conta segura com a senha, define as permissões e apaga a senha antiga do banco. */
+async function gravarSenha(conta: Conta, senha: string): Promise<void> {
+  const password = PAD_SENHA + senha;
+  const email = emailDaConta(conta.uid);
+  if (await contaExiste(conta.uid)) {
+    await admin.auth().updateUser(conta.uid, { password, email, disabled: false });
+  } else {
+    await admin.auth().createUser({ uid: conta.uid, email, password, displayName: conta.nome || undefined });
+  }
+  await admin.auth().setCustomUserClaims(conta.uid, claimsDa(conta));
+  const del = admin.firestore.FieldValue.delete();
+  if (conta.tipo === "admin") await conta.ref.set({ adminPassword: del }, { merge: true });
+  else if (conta.tipo === "staff") await conta.ref.set({ password: del }, { merge: true });
+  else await conta.ref.set({ password: del, temSenha: true }, { merge: true });
+}
+
+async function lerConfig(): Promise<any> {
+  const s = await db.collection("config").doc("main").get();
+  return s.exists ? s.data() : {};
+}
+
+async function contaAdmin(): Promise<Conta> {
+  const cfg = await lerConfig();
+  return {
+    tipo: "admin", uid: "admin", nome: cfg.adminName || "Novo Jeito",
+    // Igual ao login antigo: sem senha salva, valia a senha padrão
+    legado: cfg.adminPassword ? String(cfg.adminPassword) : "654326",
+    ref: db.collection("config").doc("main"),
+  };
+}
+
+function contaStaff(doc: admin.firestore.DocumentSnapshot): Conta {
+  const s: any = doc.data() || {};
+  return { tipo: "staff", uid: `staff_${doc.id}`, id: doc.id, nome: s.name || "", role: s.role || "STAFF",
+    legado: s.password ? String(s.password) : null, ref: doc.ref };
+}
+
+function contaCliente(doc: admin.firestore.DocumentSnapshot): Conta {
+  const c: any = doc.data() || {};
+  return { tipo: "cliente", uid: `cli_${doc.id}`, id: doc.id, nome: c.name || "",
+    legado: c.password ? String(c.password) : null, ref: doc.ref };
+}
+
+/** Acha o cliente pelo celular ou e-mail, do mesmo jeito que o login antigo comparava. */
+async function acharCliente(identificador: string): Promise<admin.firestore.DocumentSnapshot | null> {
+  const id = String(identificador || "").trim();
+  const low = id.toLowerCase();
+  const tel = celularCanonico(id);
+  const escolher = (docs: admin.firestore.QueryDocumentSnapshot[]) =>
+    docs.find(d => (d.data() as any).temSenha) || docs.find(d => (d.data() as any).password) || docs[0] || null;
+
+  if (low.includes("@")) {
+    const q = await db.collection("clients").where("emailLower", "==", low).limit(10).get();
+    if (!q.empty) return escolher(q.docs);
+  } else if (soDigitos(id).length >= 8) {
+    const q = await db.collection("clients").where("telefoneDigitos", "==", tel).limit(10).get();
+    if (!q.empty) return escolher(q.docs);
+  } else {
+    return null;
+  }
+  // Antes da migração os clientes ainda não têm os campos de busca: procura na lista toda
+  const meta = await db.collection("_credenciais").doc("_meta").get();
+  if (meta.exists && (meta.data() as any).indexado) return null;
+  const todos = await db.collection("clients").get();
+  const achados = todos.docs.filter(d => {
+    const c: any = d.data();
+    return (c.email && String(c.email).toLowerCase() === low) || (tel && celularCanonico(c.phone) === tel);
+  });
+  return escolher(achados);
+}
+
+/** Descobre de quem é o login: admin, colaborador ou cliente (mesma ordem do login antigo). */
+async function acharConta(identificador: string): Promise<Conta | null> {
+  const id = String(identificador || "").trim();
+  const low = id.toLowerCase();
+  const cfg = await lerConfig();
+  const adminEmail = String(cfg.adminEmail || ADMIN_EMAIL_PADRAO).toLowerCase();
+  if (low === adminEmail || low === ADMIN_EMAIL_PADRAO) return contaAdmin();
+
+  const st = await db.collection("staff").where("email", "==", id).limit(5).get();
+  const ativo = st.docs.find(d => (d.data() as any).active !== false);
+  if (ativo) return contaStaff(ativo);
+
+  const cli = await acharCliente(id);
+  return cli ? contaCliente(cli) : null;
+}
+
+const exigirTexto = (v: any, nome: string, min = 1) => {
+  if (typeof v !== "string" || v.trim().length < min) throw new HttpsError("invalid-argument", `${nome} inválido.`);
+  return v;
+};
+
+/**
+ * entrar — prepara o login. Devolve o e-mail técnico da conta; o navegador
+ * entra com ele + a senha digitada (quem confere a senha é o Firebase).
+ * Se a conta ainda é do sistema antigo, confere a senha antiga e migra na hora.
+ */
+export const entrar = onCall(async (req) => {
+  const identificador = exigirTexto(req.data?.identificador, "Login");
+  const senha = exigirTexto(req.data?.senha, "Senha");
+  const conta = await acharConta(identificador);
+  if (!conta) throw new HttpsError("not-found", "Cadastro não encontrado.");
+
+  if (await contaExiste(conta.uid)) {
+    // Mantém as permissões em dia (ex.: cargo do colaborador mudou)
+    await admin.auth().setCustomUserClaims(conta.uid, claimsDa(conta));
+    return { email: emailDaConta(conta.uid), tipo: conta.tipo, id: (conta as any).id || "admin" };
+  }
+  if (conta.legado) {
+    if (conta.legado !== senha) throw new HttpsError("permission-denied", "Senha incorreta.");
+    await gravarSenha(conta, senha);
+    return { email: emailDaConta(conta.uid), tipo: conta.tipo, id: (conta as any).id || "admin" };
+  }
+  if (conta.tipo === "cliente") return { precisaDefinirSenha: true, clientId: conta.id, nome: conta.nome };
+  throw new HttpsError("failed-precondition", "Conta sem senha. Peça ao administrador para definir uma.");
+});
+
+// ── Verificação pelo WhatsApp (o cliente manda a mensagem; o sistema responde com o código) ──
+
+let numeroDaBarbearia = "";
+async function numeroWhatsAppDaBarbearia(): Promise<string> {
+  if (numeroDaBarbearia) return numeroDaBarbearia;
+  try {
+    const r = await fetch(`https://graph.facebook.com/v20.0/${SECRET_PHONE_ID.value()}?fields=display_phone_number`, {
+      headers: { Authorization: `Bearer ${SECRET_TOKEN.value()}` },
+    });
+    const j: any = await r.json();
+    numeroDaBarbearia = soDigitos(j?.display_phone_number);
+  } catch (e) { console.error("número da barbearia:", e); }
+  // Reserva: o WhatsApp cadastrado nas configurações
+  if (!numeroDaBarbearia) numeroDaBarbearia = celularCanonico((await lerConfig()).whatsapp).replace(/^(55\d{2})(\d{8})$/, "$19$2");
+  return numeroDaBarbearia;
+}
+
+/** Mensagem de texto livre (permitida porque o cliente acabou de escrever para a barbearia). */
+async function enviarTexto(paraDigitos: string, texto: string): Promise<boolean> {
+  const r = await fetch(`https://graph.facebook.com/v20.0/${SECRET_PHONE_ID.value()}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${SECRET_TOKEN.value()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", to: paraDigitos, type: "text", text: { body: texto } }),
+  });
+  if (!r.ok) console.error("❌ enviarTexto:", await r.text());
+  return r.ok;
+}
+
+const seisDigitos = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
+const QUINZE_MIN = 15 * 60 * 1000;
+
+/** iniciarVerificacao — gera o código que o cliente vai mandar pelo WhatsApp. */
+export const iniciarVerificacao = onCall({ secrets: [SECRET_PHONE_ID, SECRET_TOKEN] }, async (req) => {
+  const identificador = exigirTexto(req.data?.identificador ?? req.data?.clientId, "Celular");
+  let cli: admin.firestore.DocumentSnapshot | null = null;
+  if (req.data?.clientId) {
+    const s = await db.collection("clients").doc(String(req.data.clientId)).get();
+    cli = s.exists ? s : null;
+  } else {
+    cli = await acharCliente(identificador);
+  }
+  if (!cli) throw new HttpsError("not-found", "Cadastro não encontrado.");
+  const c: any = cli.data();
+  const telefone = celularCanonico(c.phone);
+  if (telefone.length < 12) throw new HttpsError("failed-precondition", "Cadastro sem celular válido. Fale com a barbearia.");
+
+  // No máximo 5 pedidos por hora para o mesmo cliente
+  const recentes = await db.collection("_verificacoes").where("clientId", "==", cli.id).get();
+  const naUltimaHora = recentes.docs.filter(d => Date.now() - ((d.data() as any).criadoEm || 0) < 60 * 60 * 1000);
+  if (naUltimaHora.length >= 5) throw new HttpsError("resource-exhausted", "Muitas tentativas. Tente de novo mais tarde.");
+
+  const codigoEnvio = seisDigitos();
+  const ref = await db.collection("_verificacoes").add({
+    clientId: cli.id, telefone, codigoEnvio, codigoResposta: seisDigitos(),
+    criadoEm: Date.now(), expira: Date.now() + QUINZE_MIN, respondido: false, usado: false, tentativas: 0,
+  });
+  return {
+    verificacaoId: ref.id,
+    codigo: codigoEnvio,
+    whatsapp: await numeroWhatsAppDaBarbearia(),
+    finalCelular: telefone.slice(-4),
+    nome: c.name || "",
+  };
+});
+
+/** Chamado pelo whatsappInbox: se a mensagem tem um código de acesso, responde com o código de confirmação. */
+async function tratarCodigoDeAcesso(fromPhone: string, texto: string): Promise<void> {
+  if (!/c[oó]digo/i.test(texto)) return;
+  const m = texto.match(/\b(\d{6})\b/);
+  if (!m) return;
+  const q = await db.collection("_verificacoes").where("codigoEnvio", "==", m[1]).limit(5).get();
+  const v = q.docs.find(d => { const x: any = d.data(); return !x.usado && x.expira > Date.now(); });
+  if (!v) return;
+  const x: any = v.data();
+  // Só vale se a mensagem veio do celular do cadastro; o código vai SEMPRE para o celular do cadastro
+  if (celularCanonico(fromPhone) !== x.telefone) {
+    console.warn(`Verificação ${v.id}: mensagem de outro número, ignorada.`);
+    return;
+  }
+  const ok = await enviarTexto(soDigitos(fromPhone),
+    `🔐 Novo Jeito: seu código de confirmação é *${x.codigoResposta}*.\n\nDigite esse código no site para continuar. Ele vale por 15 minutos. Se não foi você, ignore esta mensagem.`);
+  if (ok) await v.ref.update({ respondido: true });
+}
+
+/** Confere o código digitado (máx. 5 tentativas). Devolve os dados da verificação válida. */
+async function conferirVerificacao(verificacaoId: any, codigo: any): Promise<{ ref: admin.firestore.DocumentReference; clientId: string }> {
+  const ref = db.collection("_verificacoes").doc(exigirTexto(verificacaoId, "Verificação"));
+  const s = await ref.get();
+  const x: any = s.data();
+  if (!s.exists || x.usado || x.expira < Date.now()) throw new HttpsError("deadline-exceeded", "Código expirado. Comece de novo.");
+  if (!x.respondido) throw new HttpsError("failed-precondition", "Ainda não recebemos sua mensagem no WhatsApp.");
+  if ((x.tentativas || 0) >= 5) throw new HttpsError("resource-exhausted", "Muitas tentativas. Comece de novo.");
+  if (String(codigo || "").trim() !== x.codigoResposta) {
+    await ref.update({ tentativas: admin.firestore.FieldValue.increment(1) });
+    throw new HttpsError("permission-denied", "Código incorreto.");
+  }
+  return { ref, clientId: x.clientId };
+}
+
+/** conferirCodigo — só valida o código de confirmação (para liberar a tela de nova senha). */
+export const conferirCodigo = onCall(async (req) => {
+  await conferirVerificacao(req.data?.verificacaoId, req.data?.codigo);
+  return { ok: true };
+});
+
+/**
+ * definirSenha — todas as trocas de senha passam por aqui:
+ *  • cliente com código do WhatsApp (esqueci a senha / primeiro acesso);
+ *  • cliente que acabou de se cadastrar (conta criada há menos de 15 min e ainda sem senha);
+ *  • painel (admin/equipe) definindo a senha de um cliente;
+ *  • admin definindo a senha de um colaborador ou a própria.
+ */
+export const definirSenha = onCall(async (req) => {
+  const senha = exigirTexto(req.data?.senha, "Senha", 4);
+  const tok: any = req.auth?.token || {};
+
+  if (req.data?.verificacaoId) {
+    const v = await conferirVerificacao(req.data.verificacaoId, req.data.codigo);
+    const doc = await db.collection("clients").doc(v.clientId).get();
+    if (!doc.exists) throw new HttpsError("not-found", "Cadastro não encontrado.");
+    const conta = contaCliente(doc);
+    await gravarSenha(conta, senha);
+    await v.ref.update({ usado: true });
+    return { email: emailDaConta(conta.uid) };
+  }
+
+  if (req.data?.admin === true) {
+    if (!tok.admin) throw new HttpsError("permission-denied", "Somente o administrador.");
+    await gravarSenha(await contaAdmin(), senha);
+    return { ok: true };
+  }
+
+  if (req.data?.staffId) {
+    if (!tok.admin) throw new HttpsError("permission-denied", "Somente o administrador.");
+    const doc = await db.collection("staff").doc(String(req.data.staffId)).get();
+    if (!doc.exists) throw new HttpsError("not-found", "Colaborador não encontrado.");
+    await gravarSenha(contaStaff(doc), senha);
+    return { ok: true };
+  }
+
+  if (req.data?.clientId) {
+    const doc = await db.collection("clients").doc(String(req.data.clientId)).get();
+    if (!doc.exists) throw new HttpsError("not-found", "Cadastro não encontrado.");
+    const conta = contaCliente(doc);
+    if (!tok.painel) {
+      // Cadastro novo feito pelo próprio cliente: só logo após criar e se ainda não tiver senha
+      const criadoHa = Date.now() - (doc.createTime?.toMillis() || 0);
+      if (criadoHa > QUINZE_MIN || conta.legado || (await contaExiste(conta.uid))) {
+        throw new HttpsError("permission-denied", "Para criar a senha, confirme seu WhatsApp.");
+      }
+      // Não deixa um cadastro novo "copiar" o celular ou e-mail de um cliente que já existe
+      const c: any = doc.data();
+      const tel = celularCanonico(c.phone); const em = c.email ? String(c.email).toLowerCase() : "";
+      const outros = [
+        ...(tel ? (await db.collection("clients").where("telefoneDigitos", "==", tel).limit(5).get()).docs : []),
+        ...(em ? (await db.collection("clients").where("emailLower", "==", em).limit(5).get()).docs : []),
+      ].filter(d => d.id !== doc.id);
+      if (outros.length) throw new HttpsError("already-exists", "Já existe um cadastro com este celular ou e-mail. Faça login ou use \"Esqueci minha senha\".");
+    }
+    await gravarSenha(conta, senha);
+    return { email: emailDaConta(conta.uid) };
+  }
+
+  throw new HttpsError("invalid-argument", "Pedido inválido.");
+});
+
+/** sincronizarColaborador — colaborador desativado/apagado perde o acesso; ativo recebe o cargo atual. */
+export const sincronizarColaborador = onCall(async (req) => {
+  if (!(req.auth?.token as any)?.admin) throw new HttpsError("permission-denied", "Somente o administrador.");
+  const staffId = exigirTexto(req.data?.staffId, "Colaborador");
+  const uid = `staff_${staffId}`;
+  if (!(await contaExiste(uid))) return { ok: true };
+  const doc = await db.collection("staff").doc(staffId).get();
+  if (!doc.exists || (doc.data() as any).active === false) {
+    await admin.auth().updateUser(uid, { disabled: true });
+    await admin.auth().revokeRefreshTokens(uid);
+  } else {
+    await admin.auth().updateUser(uid, { disabled: false });
+    await admin.auth().setCustomUserClaims(uid, claimsDa(contaStaff(doc)));
+  }
+  return { ok: true };
+});
+
+/**
+ * migrarSenhas — (admin) passa todas as senhas antigas para contas seguras de uma vez,
+ * apaga as senhas do banco e cria os campos de busca por celular/e-mail.
+ * Pode ser rodada várias vezes: continua de onde parou.
+ */
+export const migrarSenhas = onCall({ timeoutSeconds: 540, memory: "512MiB" }, async (req) => {
+  if (!(req.auth?.token as any)?.admin) throw new HttpsError("permission-denied", "Somente o administrador.");
+  const inicio = Date.now();
+  const res = { clientes: 0, colaboradores: 0, admin: false, indexados: 0, erros: 0, completo: true };
+
+  // Admin
+  const cfg = await lerConfig();
+  if (cfg.adminPassword || !(await contaExiste("admin"))) { await gravarSenha(await contaAdmin(), (await contaAdmin()).legado as string); res.admin = true; }
+
+  // Colaboradores
+  for (const d of (await db.collection("staff").get()).docs) {
+    const conta = contaStaff(d);
+    if (!conta.legado) continue;
+    try { await gravarSenha(conta, conta.legado); res.colaboradores++; } catch (e) { res.erros++; console.error("staff", d.id, e); }
+  }
+
+  // Clientes: campos de busca + senhas, 10 por vez
+  const clientes = (await db.collection("clients").get()).docs;
+  let batch = db.batch(); let n = 0;
+  for (const d of clientes) {
+    const c: any = d.data();
+    const tel = celularCanonico(c.phone); const em = c.email ? String(c.email).toLowerCase() : null;
+    if (c.telefoneDigitos !== tel || (c.emailLower || null) !== em) {
+      batch.set(d.ref, { telefoneDigitos: tel, emailLower: em }, { merge: true }); n++; res.indexados++;
+      if (n >= 400) { await batch.commit(); batch = db.batch(); n = 0; }
+    }
+  }
+  if (n) await batch.commit();
+
+  const pendentes = clientes.filter(d => (d.data() as any).password);
+  for (let i = 0; i < pendentes.length; i += 10) {
+    if (Date.now() - inicio > 480_000) { res.completo = false; break; }
+    await Promise.all(pendentes.slice(i, i + 10).map(async d => {
+      const conta = contaCliente(d);
+      try { await gravarSenha(conta, conta.legado as string); res.clientes++; } catch (e) { res.erros++; console.error("cliente", d.id, e); }
+    }));
+  }
+  if (res.completo && !res.erros) await db.collection("_credenciais").doc("_meta").set({ indexado: true, migradoEm: Date.now() }, { merge: true });
+  return res;
+});
+
+/** Mantém os campos de busca do cliente em dia quando o celular ou e-mail muda. */
+export const indexarCliente = onDocumentWritten("clients/{id}", async (event) => {
+  const depois: any = event.data?.after?.data();
+  if (!depois) return;
+  const tel = celularCanonico(depois.phone);
+  const em = depois.email ? String(depois.email).toLowerCase() : null;
+  if (depois.telefoneDigitos === tel && (depois.emailLower || null) === em) return;
+  await event.data!.after.ref.set({ telefoneDigitos: tel, emailLower: em }, { merge: true });
+});

@@ -13,7 +13,8 @@ import {
   History, Sparkles, Instagram, Star, Heart, LogOut, MessageSquare, Quote, Mail, Upload, Save, Lock, Send, X, Crown, CheckCircle2, Gift, Trophy, Medal, Share2, Users, Copy, QrCode
 } from 'lucide-react';
 // Crown já importado acima — usado para badge Barbeiro Master
-import { useBarberStore } from '../store';
+import { useBarberStore, chamarFuncao, clienteSemSenha } from '../store';
+import VerificacaoWhatsApp from '../components/VerificacaoWhatsApp';
 import { Service, Review, Professional, Client } from '../types';
 import ClubeBeneficios from '../components/ClubeBeneficios'; // ── NOVO
 
@@ -266,7 +267,7 @@ const GaleriaPublica: React.FC<GaleriaPublicaProps> = ({ albums, theme, isAdmin,
 };
 
 const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) => {
-  const { services, professionals, appointments, addAppointment, addClient, updateClient, updateConfig, config, theme, likeProfessional, addShopReview, addSuggestion, updateSuggestion, clients, user, login, logout, suggestions, isSlotBlocked, addSubscription, subscriptions, referrals, createReferral, validateReferral, cancelReferral, loyaltyCards } = useBarberStore() as any;
+  const { services, professionals, appointments, addAppointment, addClient, updateClient, updateConfig, config, theme, likeProfessional, addShopReview, addSuggestion, updateSuggestion, clients, user, login, logout, entrarComEmail, suggestions, isSlotBlocked, addSubscription, subscriptions, referrals, createReferral, validateReferral, cancelReferral, loyaltyCards } = useBarberStore() as any;
   const { partners } = useBarberStore() as any;
   const { products } = useBarberStore() as any;
   
@@ -330,7 +331,11 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
   const [forgotPhone, setForgotPhone] = useState('');
   const [forgotNewPassword, setForgotNewPassword] = useState('');
   const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
-  const [forgotStep, setForgotStep] = useState<'phone' | 'reset'>('phone');
+  const [forgotStep, setForgotStep] = useState<'phone' | 'verify' | 'reset'>('phone');
+  // Confirmações pelo WhatsApp (id da verificação + código recebido)
+  const [forgotVerif, setForgotVerif] = useState<{ id: string; codigo: string } | null>(null);
+  const [setPassVerif, setSetPassVerif] = useState<{ id: string; codigo: string } | null>(null);
+  const [lookupVerif, setLookupVerif] = useState<{ id: string; codigo: string } | null>(null);
   const [bookingPayLink, setBookingPayLink] = useState<string | null>(null);
   const [wantsPayNow, setWantsPayNow] = useState(false);
   const [vipModal, setVipModal] = useState<any>(null);
@@ -693,21 +698,29 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
     }
   };
 
-  const handleVerifyPassword = () => {
+  const handleVerifyPassword = async () => {
     if (!lookupClientFound) return;
+    const liberar = (c: any) => {
+      setSelecao(prev => ({ ...prev, clientName: c.name, clientPhone: c.phone, clientEmail: c.email || '' }));
+      setClientVerified(true);
+      setLookupPasswordError(null);
+    };
 
-    // Cliente sem senha (cadastrado pelo admin) → aceita qualquer entrada e define a senha
-    if (!lookupClientFound.password) {
+    // Cliente sem senha (cadastrado pelo admin) → confirma o WhatsApp e cria a senha
+    if (clienteSemSenha(lookupClientFound)) {
+      if (!lookupVerif) { setLookupPasswordError("Confirme seu WhatsApp primeiro (botão verde acima)."); return; }
       if (!lookupPassword || lookupPassword.length < 4) {
         setLookupPasswordError("Sua conta ainda não tem senha. Digite uma senha com pelo menos 4 caracteres para criar agora.");
         return;
       }
-      // Salva a senha e libera o agendamento
-      updateClient(lookupClientFound.id, { password: lookupPassword });
-      setLookupClientFound({ ...lookupClientFound, password: lookupPassword });
-      setSelecao(prev => ({ ...prev, clientName: lookupClientFound.name, clientPhone: lookupClientFound.phone, clientEmail: lookupClientFound.email || '' }));
-      setClientVerified(true);
-      setLookupPasswordError(null);
+      try {
+        const r = await chamarFuncao('definirSenha', { verificacaoId: lookupVerif.id, codigo: lookupVerif.codigo, senha: lookupPassword });
+        if (r?.email) await entrarComEmail(r.email, lookupPassword).catch(() => {});
+        setLookupClientFound({ ...lookupClientFound, temSenha: true } as any);
+        liberar(lookupClientFound);
+      } catch (e: any) {
+        setLookupPasswordError(e.message || "Não foi possível criar a senha.");
+      }
       return;
     }
 
@@ -715,13 +728,13 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
       setLookupPasswordError("Digite sua senha.");
       return;
     }
-    if (lookupClientFound.password !== lookupPassword) {
-      setLookupPasswordError("Senha incorreta. Tente novamente.");
-      return;
+    try {
+      // Confere a senha no servidor (a senha não fica mais salva no banco)
+      await login(lookupClientFound.phone || lookupClientFound.email || '', lookupPassword, { naoDefinirCliente: true });
+      liberar(lookupClientFound);
+    } catch (e: any) {
+      setLookupPasswordError(e.code === 'senha' ? "Senha incorreta. Tente novamente." : "Não foi possível confirmar agora. Tente novamente.");
     }
-    setSelecao(prev => ({ ...prev, clientName: lookupClientFound.name, clientPhone: lookupClientFound.phone, clientEmail: lookupClientFound.email || '' }));
-    setClientVerified(true);
-    setLookupPasswordError(null);
   };
 
   const handleRegisterPortal = async () => {
@@ -737,8 +750,9 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
       return emailMatch || phoneMatch;
     });
     // Cliente pré-cadastrado pelo admin sem senha — redireciona para definir senha
-    if (exists && !exists.password) {
+    if (exists && clienteSemSenha(exists)) {
       setNoPasswordClient(exists);
+      setSetPassVerif(null);
       setSetPasswordData({ password: '', confirmPassword: '' });
       setLoginMode('setpassword');
       setRegisterError(null);
@@ -899,13 +913,22 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
       return;
     }
     setForgotClient(found);
-    setForgotStep('reset');
+    setForgotVerif(null);
+    setForgotStep('verify');   // confirma o WhatsApp antes de liberar a nova senha
   };
   const handleForgotReset = async () => {
     setForgotError(null);
     if (!forgotNewPassword || forgotNewPassword.length < 4) { setForgotError('A senha deve ter pelo menos 4 caracteres.'); return; }
     if (forgotNewPassword !== forgotConfirmPassword) { setForgotError('As senhas não conferem.'); return; }
-    await updateClient(forgotClient.id, { password: forgotNewPassword });
+    if (!forgotVerif) { setForgotError('Confirme seu WhatsApp primeiro.'); setForgotStep('verify'); return; }
+    try {
+      await chamarFuncao('definirSenha', { verificacaoId: forgotVerif.id, codigo: forgotVerif.codigo, senha: forgotNewPassword });
+    } catch (e: any) {
+      setForgotError(e.message || 'Não foi possível salvar a nova senha.');
+      if (/expirad|Comece de novo/i.test(e.message || '')) { setForgotVerif(null); setForgotStep('verify'); }
+      return;
+    }
+    setForgotVerif(null);
     setForgotSuccess(true);
     setTimeout(() => {
       setForgotSuccess(false); setForgotStep('phone'); setForgotPhone('');
@@ -925,11 +948,14 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
     if (setPasswordData.password !== setPasswordData.confirmPassword) {
       setRegisterError("As senhas não conferem."); return;
     }
+    if (!setPassVerif) { setRegisterError("Confirme seu WhatsApp primeiro."); return; }
     setLoading(true);
     try {
-      await updateClient(noPasswordClient.id, { password: setPasswordData.password });
+      const r = await chamarFuncao('definirSenha', { verificacaoId: setPassVerif.id, codigo: setPassVerif.codigo, senha: setPasswordData.password });
+      if (r?.email) await entrarComEmail(r.email, setPasswordData.password).catch(() => {});
+      setSetPassVerif(null);
       // Loga automaticamente o cliente
-      const updatedClient = { ...noPasswordClient, password: setPasswordData.password };
+      const updatedClient = { ...noPasswordClient, temSenha: true };
       setLoggedClient(updatedClient);
       setEditData({ name: updatedClient.name, phone: updatedClient.phone, email: updatedClient.email });
       setNewReview((prev: any) => ({ ...prev, userName: updatedClient.name, clientPhone: updatedClient.phone }));
@@ -954,44 +980,26 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
       return;
     }
 
-    // ── Detecta credenciais de admin e redireciona para o painel ─────────
+    // Login de admin, equipe ou cliente: a senha é conferida no servidor
+    let client: any;
     try {
-      await login(loginIdentifier, loginPassword);
-      // Se chegou aqui, login foi bem-sucedido (admin ou staff)
-      // O App.tsx vai detectar user.role !== 'CLIENTE' e mostrar o painel
-      return;
-    } catch {
-      // Não é admin nem staff — continua para verificar como cliente
-    }
-
-    const normalizePhone = (p: string) => p.replace(/\D/g, '');
-
-    // 1º — Busca o cliente APENAS pelo identificador (sem checar senha aqui)
-    const client = clients.find(c => {
-      const emailMatch = c.email && c.email.toLowerCase() === loginIdentifier.toLowerCase().trim();
-      const phoneMatch = normalizePhone(c.phone) === normalizePhone(loginIdentifier);
-      return emailMatch || phoneMatch;
-    });
-
-    // 2º — Cliente não existe na base
-    if (!client) {
-      alert("Cliente não encontrado. Verifique seu e-mail ou celular cadastrado.");
-      return;
-    }
-
-    // 3º — Cliente existe mas não tem senha definida (cadastrado pelo admin sem senha)
-    // → Redireciona automaticamente para a tela de definir senha
-    if (!client.password) {
-      setNoPasswordClient(client);
-      setSetPasswordData({ password: '', confirmPassword: '' });
-      setRegisterError(null);
-      setLoginMode('setpassword');
-      return;
-    }
-
-    // 4º — Senha incorreta
-    if (client.password !== loginPassword) {
-      alert("Senha incorreta. Tente novamente.");
+      const u: any = await login(loginIdentifier, loginPassword, { naoDefinirCliente: true });
+      // Admin ou equipe: o App.tsx detecta user.role !== 'CLIENTE' e mostra o painel
+      if (u.role !== 'CLIENTE') return;
+      client = clients.find((c: any) => c.id === u.id) || u.cliente;
+    } catch (e: any) {
+      // Cliente existe mas não tem senha definida (cadastrado pelo admin sem senha)
+      if (e.code === 'sem-senha') {
+        setNoPasswordClient(clients.find((c: any) => c.id === e.clientId) || { id: e.clientId, name: '' });
+        setSetPasswordData({ password: '', confirmPassword: '' });
+        setSetPassVerif(null);
+        setRegisterError(null);
+        setLoginMode('setpassword');
+        return;
+      }
+      if (e.code === 'not-found') { alert("Cliente não encontrado. Verifique seu e-mail ou celular cadastrado."); return; }
+      if (e.code === 'senha') { alert("Senha incorreta. Tente novamente."); return; }
+      alert("Não foi possível entrar agora. Verifique sua internet e tente novamente.");
       return;
     }
 
@@ -2273,6 +2281,9 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                       Olá, <strong>{noPasswordClient.name}</strong>! Seu cadastro foi criado pela barbearia. Defina uma senha para acessar seu portal.
                     </p>
                   </div>
+                  {!setPassVerif ? (
+                    <VerificacaoWhatsApp clientId={noPasswordClient.id} theme={theme} onConfirmado={(id, codigo) => { setSetPassVerif({ id, codigo }); setRegisterError(null); }} />
+                  ) : (<>
                   {registerError && <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-500 text-[10px] font-black uppercase text-center">{registerError}</div>}
                   <input
                     type="password"
@@ -2295,8 +2306,9 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                   >
                     {loading ? 'Salvando...' : 'DEFINIR SENHA E ENTRAR'}
                   </button>
+                  </>)}
                   <button
-                    onClick={() => { setLoginMode('login'); setNoPasswordClient(null); setRegisterError(null); }}
+                    onClick={() => { setLoginMode('login'); setNoPasswordClient(null); setRegisterError(null); setSetPassVerif(null); }}
                     className={`w-full text-[10px] font-black uppercase tracking-widest ${theme === 'light' ? 'text-zinc-500 hover:text-zinc-900' : 'text-zinc-600 hover:text-zinc-400'}`}
                   >
                     ← Voltar ao login
@@ -2313,6 +2325,11 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                       <input type="tel" placeholder="(21) 99999-9999" value={forgotPhone} onChange={e => setForgotPhone(e.target.value)} className={`w-full border p-5 rounded-2xl outline-none font-bold transition-all ${theme === 'light' ? 'bg-zinc-50 border-zinc-300 text-zinc-900 placeholder:text-zinc-400 focus:border-blue-500' : 'bg-white/5 border-white/10 text-white focus:border-[#C58A4A]'}`} />
                       <button onClick={handleForgotLookup} className="w-full gradiente-ouro text-black py-5 rounded-2xl font-black uppercase tracking-widest text-[10px] shadow-2xl hover:scale-105 transition-all">CONTINUAR</button>
                     </>
+                  ) : forgotStep === 'verify' ? (
+                    <>
+                      <p className={`text-[10px] font-black uppercase tracking-widest text-center ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-400'}`}>Olá, {forgotClient?.name}!</p>
+                      <VerificacaoWhatsApp clientId={forgotClient?.id} theme={theme} onConfirmado={(id, codigo) => { setForgotVerif({ id, codigo }); setForgotError(null); setForgotStep('reset'); }} />
+                    </>
                   ) : (
                     <>
                       <p className={`text-[10px] font-black uppercase tracking-widest text-center ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-400'}`}>Olá, {forgotClient?.name}! Crie sua nova senha</p>
@@ -2323,7 +2340,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                     </>
                   )}
                   <div className="text-center">
-                    <button onClick={() => { setLoginMode('login'); setForgotStep('phone'); setForgotError(null); }} className={`text-[9px] font-black uppercase tracking-widest hover:underline ${theme === 'light' ? 'text-zinc-400' : 'text-zinc-500'}`}>← Voltar ao login</button>
+                    <button onClick={() => { setLoginMode('login'); setForgotStep('phone'); setForgotError(null); setForgotVerif(null); }} className={`text-[9px] font-black uppercase tracking-widest hover:underline ${theme === 'light' ? 'text-zinc-400' : 'text-zinc-500'}`}>← Voltar ao login</button>
                   </div>
                 </div>
               ) : loginMode === 'login' ? (
@@ -3261,18 +3278,21 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                             </div>
                           </div>
                           <p className={`text-xs font-black uppercase tracking-widest ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-500'}`}>
-                            {lookupClientFound.password ? 'Digite sua senha para confirmar' : '🔑 Primeiro acesso — crie sua senha'}
+                            {!clienteSemSenha(lookupClientFound) ? 'Digite sua senha para confirmar' : '🔑 Primeiro acesso — crie sua senha'}
                           </p>
-                          {!lookupClientFound.password && (
+                          {clienteSemSenha(lookupClientFound) && (
                             <p className="text-[10px] text-amber-400 font-bold text-center">
                               Sua conta foi criada pela barbearia. Defina uma senha de acesso agora.
                             </p>
+                          )}
+                          {clienteSemSenha(lookupClientFound) && !lookupVerif && (
+                            <VerificacaoWhatsApp clientId={lookupClientFound.id} theme={theme} onConfirmado={(id, codigo) => setLookupVerif({ id, codigo })} />
                           )}
                           <div className="relative">
                             <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-[#C58A4A]" size={18}/>
                             <input 
                               type="password" 
-                              placeholder={lookupClientFound.password ? "Senha" : "Crie uma senha (mín. 4 caracteres)"} 
+                              placeholder={!clienteSemSenha(lookupClientFound) ? "Senha" : "Crie uma senha (mín. 4 caracteres)"} 
                               value={lookupPassword} 
                               onChange={e => { setLookupPassword(e.target.value); setLookupPasswordError(null); }}
                               onKeyDown={e => e.key === 'Enter' && handleVerifyPassword()}
@@ -3290,7 +3310,7 @@ const PublicBooking: React.FC<PublicBookingProps> = ({ initialView = 'HOME' }) =
                             Confirmar Identidade
                           </button>
                           <button 
-                            onClick={() => { setLookupClientFound(null); setLookupPassword(''); setLookupPasswordError(null); }}
+                            onClick={() => { setLookupClientFound(null); setLookupPassword(''); setLookupPasswordError(null); setLookupVerif(null); }}
                             className={`w-full text-[10px] font-black uppercase tracking-widest underline transition-all py-2 ${theme === 'light' ? 'text-zinc-500 hover:text-zinc-900' : 'text-zinc-600 hover:text-[#C58A4A]'}`}
                           >
                             Voltar

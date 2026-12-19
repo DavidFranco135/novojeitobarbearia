@@ -8,7 +8,7 @@ import { useBarberStore } from '../store';
 import { VipPlan } from '../types';
 
 const Settings: React.FC = () => {
-  const { config, updateConfig, user, updateUser, resetAllLikes, theme, appointments, clients } = useBarberStore() as any;
+  const { config, updateConfig, user, updateUser, resetAllLikes, theme, appointments, clients, login, changePassword } = useBarberStore() as any;
   const [formData, setFormData] = useState({ ...config });
   const [userData, setUserData] = useState({
     name: user?.name || '',
@@ -1051,22 +1051,18 @@ const Settings: React.FC = () => {
                 if (!newAdminPass || newAdminPass.length < 4) { setPassMsg({ ok: false, txt: 'Nova senha precisa ter pelo menos 4 caracteres.' }); return; }
                 if (newAdminPass !== confirmAdminPass) { setPassMsg({ ok: false, txt: 'As senhas não coincidem.' }); return; }
                 try {
-                  // ── Verifica senha atual direto no Firestore ──────────────
-                  const { getFirestore, doc: docFn, getDoc, addDoc, collection } = await import('firebase/firestore');
+                  const { getFirestore, addDoc, collection } = await import('firebase/firestore');
                   const { getApp } = await import('firebase/app');
                   const db = getFirestore(getApp());
-                  const configSnap = await getDoc(docFn(db, 'config', 'main'));
-                  // Compara com Firestore E com config carregado no store (fallback)
-                  const storedPassFirestore = configSnap.data()?.adminPassword;
-                  const storedPassStore = (config as any).adminPassword;
-                  const storedPass = storedPassFirestore || storedPassStore;
-                  const inputPass = currentAdminPass.trim(); // remove espaços invisíveis
-                  if (inputPass !== storedPass) {
-                    setPassMsg({ ok: false, txt: `❌ Senha atual incorreta. (esperada: ${storedPass?.length} caracteres)` });
+                  // ── Confere a senha atual no servidor (a senha não fica mais no banco) ──
+                  try {
+                    await login(user?.email || 'novojeitoadm@gmail.com', currentAdminPass.trim());
+                  } catch {
+                    setPassMsg({ ok: false, txt: '❌ Senha atual incorreta.' });
                     return;
                   }
-                  // ── Salva nova senha ──────────────────────────────────────
-                  await updateConfig({ adminPassword: newAdminPass } as any);
+                  // ── Salva nova senha (conta segura) ───────────────────────
+                  await changePassword(newAdminPass);
                   // ── Registra log de auditoria ─────────────────────────────
                   await addDoc(collection(db, 'auditLog'), {
                     action: 'PASSWORD_CHANGED',

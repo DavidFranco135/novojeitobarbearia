@@ -1,0 +1,72 @@
+rules_version = '2';
+
+// =============================================================
+// Regras do banco — Barbearia Novo Jeito
+// Etapa atual: fecha as partes sensíveis (senhas, configurações,
+// financeiro, notificações, mensagens, colaboradores) e protege
+// celular/e-mail dos clientes. As demais coleções continuam
+// abertas como antes e serão fechadas na próxima etapa.
+// =============================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Admin ou equipe logados com a conta segura
+    function painel() { return request.auth != null && request.auth.token.painel == true; }
+    // Nenhuma gravação pode trazer senha ou chave de volta para o banco
+    function semSegredos() {
+      return !request.resource.data.keys().hasAny(['password', 'adminPassword', 'asaasKey']);
+    }
+    function mudou() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // Coleções com regra própria (abaixo). Qualquer outra continua aberta por enquanto.
+    function restrita(c) {
+      return c in ['_credenciais', '_verificacoes', 'config', 'financialEntries', 'notifications',
+                   'inactivityCampaigns', 'inbox', 'auditLog', 'staff', 'clients'];
+    }
+    match /{colecao}/{id} {
+      allow read, write: if !restrita(colecao);
+    }
+    match /{colecao}/{id}/{sub=**} {
+      allow read, write: if !restrita(colecao);
+    }
+
+    // Só o servidor (Cloud Functions) mexe nisso
+    match /_credenciais/{id} { allow read, write: if false; }
+    match /_verificacoes/{id} { allow read, write: if false; }
+
+    // Configurações: todos leem (site público). Painel grava.
+    // O público só pode mexer em avaliações e na galeria de cortes (como já fazia).
+    match /config/{id} {
+      allow read: if true;
+      allow create: if painel() && semSegredos();
+      allow update: if semSegredos() && (painel() || mudou().hasOnly(['reviews', 'cutAlbums', 'cutGallery']));
+      allow delete: if false;
+    }
+
+    // Só o painel
+    match /financialEntries/{id}    { allow read, write: if painel(); }
+    match /inactivityCampaigns/{id} { allow read, write: if painel(); }
+    match /auditLog/{id}            { allow read, write: if painel(); }
+    match /inbox/{doc=**}           { allow read, write: if painel(); }
+    match /staff/{id} {
+      allow read: if painel();
+      allow write: if painel() && (request.resource == null || semSegredos());
+    }
+
+    // Notificações: o site cria (novo agendamento, sugestão); só o painel lê e apaga
+    match /notifications/{id} {
+      allow create: if true;
+      allow read, update, delete: if painel();
+    }
+
+    // Clientes: leitura aberta por enquanto (o agendamento ainda usa).
+    // Ninguém fora do painel troca celular/e-mail de um cliente nem marca senha.
+    match /clients/{id} {
+      allow read: if true;
+      allow create: if semSegredos() && !request.resource.data.keys().hasAny(['temSenha', 'telefoneDigitos', 'emailLower']);
+      allow update: if semSegredos() && (painel() ||
+        !mudou().hasAny(['phone', 'email', 'temSenha', 'telefoneDigitos', 'emailLower']));
+      allow delete: if painel();
+    }
+  }
+}

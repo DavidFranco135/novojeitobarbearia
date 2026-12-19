@@ -89,7 +89,8 @@ const Staff: React.FC = () => {
   };
 
   const handleSave = async () => {
-    if (!form.name || !form.email || !form.password) {
+    // Senha obrigatória só ao criar; ao editar, em branco mantém a senha atual
+    if (!form.name || !form.email || (!editingId && !form.password)) {
       alert('Preencha nome, e-mail e senha.');
       return;
     }
