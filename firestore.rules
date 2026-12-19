@@ -14,7 +14,8 @@ service cloud.firestore {
     function painel() { return request.auth != null && request.auth.token.painel == true; }
     // Nenhuma gravação pode trazer senha ou chave de volta para o banco
     function semSegredos() {
-      return !request.resource.data.keys().hasAny(['password', 'adminPassword', 'asaasKey']);
+      let d = request.resource.data;
+      return (!('password' in d) || d.password == '') && !('adminPassword' in d) && !('asaasKey' in d);
     }
     function mudou() { return request.resource.data.diff(resource.data).affectedKeys(); }
 
